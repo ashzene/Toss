@@ -218,15 +218,18 @@ enum AttachmentSighting {
     }
 
     // One bounded read. Returns the tile's AX frame (top-left origin) or nil.
-    static func probe(composer: AXUIElement, filename: String) -> CGRect? {
-        guard let scan = scan(composer: composer, matching: { namesFile($0, filename: filename) }), !scan.labelled.isEmpty else { return nil }
+    static func probe(composer: AXUIElement, filename: String, timeLimit: Double? = nil) -> CGRect? {
+        guard let scan = scan(composer: composer, timeLimit: timeLimit, matching: { namesFile($0, filename: filename) }),
+              !scan.labelled.isEmpty else { return nil }
         return tile(labelled: scan.labelled, images: scan.images)
     }
 
-    private static func scan(composer: AXUIElement, matching: (String) -> Bool)
+    private static func scan(composer: AXUIElement, timeLimit: Double? = nil, matching: (String) -> Bool)
         -> (labelled: [CGRect], images: [CGRect], root: CGRect)? {
+        let deadline = timeLimit.map { ProcessInfo.processInfo.systemUptime + $0 } ?? .infinity
         var root = composer
         for _ in 0..<ancestorLevels {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
             guard let parent = element(root, kAXParentAttribute) else { break }
             // Stop below the thread: in a long Codex chat the 7th ancestor is the whole
             // conversation (1,683 nodes), and the bounded scan ran out before the tiles.
@@ -236,7 +239,7 @@ enum AttachmentSighting {
         guard let rootFrame = frame(root) else { return nil }
         var queue = [root], index = 0
         var labelled: [CGRect] = [], images: [CGRect] = []
-        while index < queue.count, index < nodeBudget {
+        while index < queue.count, index < nodeBudget, ProcessInfo.processInfo.systemUptime < deadline {
             let node = queue[index]; index += 1
             AXUIElementSetMessagingTimeout(node, 0.03)
             let role = string(node, kAXRoleAttribute)
@@ -318,12 +321,13 @@ final class AttachmentSighter: @unchecked Sendable {
 
     func cancel() { queue.async { [self] in generation += 1 } }
 
-    // After confirmation, follow a retained Chat card through reflow. For
-    // other composers, keep the existing size-only probe around the editor.
+    // After confirmation, follow the exact attachment through reflow.
+    // Other composers keep the existing size-only probe around the editor.
     // Report the final observed frame and when it last moved or grew.
     // `settled` fires once, as soon as AttachmentSighting.growthSettled holds (see expectedFinal).
     func follow(composer: AXUIElement, filename: String, from first: CGRect, duration: Double = 0.6,
                 interval: Double = 0.03, expectedFinal: CGSize? = nil, trackingCard: AXUIElement? = nil,
+                followPosition: Bool = false,
                 updated: @escaping @Sendable (CGRect) -> Void,
                 settled: @escaping @Sendable () -> Void = {},
                 lost: @escaping @Sendable () -> Void = {},
@@ -337,8 +341,10 @@ final class AttachmentSighter: @unchecked Sendable {
                 guard token == generation else { return }
                 let elapsed = ProcessInfo.processInfo.systemUptime - started
                 let read: CGRect?
-                if let trackingCard {
-                    read = AttachmentSighting.confirmedCardFrame(trackingCard)
+                if let trackingCard { read = AttachmentSighting.confirmedCardFrame(trackingCard) }
+                else { read = AttachmentSighting.probe(composer: composer, filename: filename) }
+                let trackPosition = trackingCard != nil || followPosition
+                if trackPosition {
                     missedReads = read == nil ? missedReads + 1 : 0
                     if missedReads == 2 {
                         lost()
@@ -346,14 +352,12 @@ final class AttachmentSighter: @unchecked Sendable {
                         done(current, settledAt)
                         return
                     }
-                } else {
-                    read = AttachmentSighting.probe(composer: composer, filename: filename)
                 }
                 if let rect = read {
-                    let changed = AttachmentSighting.frameChanged(from: current, to: rect, followPosition: trackingCard != nil)
+                    let changed = AttachmentSighting.frameChanged(from: current, to: rect, followPosition: trackPosition)
                     if changed { current = rect; settledAt = elapsed }
                     // A Chat landing can finish sampling its background after the first update.
-                    if changed || trackingCard != nil { updated(rect) }
+                    if changed || trackPosition { updated(rect) }
                 }
                 if !reportedSettled, let rect = read,
                    AttachmentSighting.growthSettled(current: rect.size, previous: lastRead, expectedFinal: expectedFinal) {

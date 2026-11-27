@@ -91,8 +91,8 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     private var interfacePrepared = false
     private var initialInterfaceShown = false
     private let monitor = KeyMonitor()
-    private let chatGPTTarget = StrictTarget()
-    private let claudeTarget = ClaudeTarget()
+    private let chatGPTTarget = FocusedChatTarget(kind: .chatGPT, accessibilityTarget: StrictTarget())
+    private let claudeTarget = FocusedChatTarget(kind: .claude, accessibilityTarget: ClaudeTarget())
     // Target of the current or most recent transaction; diagnostics follow it.
     private var targetKind: TargetKind = .chatGPT
     private var target: ChatTarget { targetFor(targetKind) }
@@ -251,7 +251,6 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     private var abandonedCaptureIDs: [DeviceClass: String] = [:]
     // Focuses the leased composer while the iPad screenshot is in flight, so the
     // paste step finds it focused already. Focus only; every paste check stays.
-    private var earlyFocusTask: (id: UInt64, task: Task<Void, Never>)?
     private var lastStatus = L("Disabled", "已关闭")
     private var lastCode = "not_started"
     private var failureCategory = "none"
@@ -310,6 +309,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             L("This test build is not notarized by Apple. It needs to remove its download quarantine flag so the bundled runtime can run. This applies only to Toss.\nIf administrator access is needed, macOS will ask for your Mac password.", "这个测试版没有经过 Apple 公证，需要去掉下载时加上的隔离标记，里面的运行环境才能启动。只影响 Toss。\n如果需要管理员权限，macOS 会让你输入 Mac 密码。")
         alert.addButton(withTitle: fromImage ? L("Install and Open", "安装并打开") : L("Continue", "继续"))
         alert.addButton(withTitle: L("Quit", "退出"))
+        SettingsStyle.applyAlertBackground(to: alert)
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { NSApp.terminate(nil); return true }
         if !fromImage {
@@ -520,6 +520,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let menu = NSMenu()
         _ = add(menu, L("Settings…", "设置…"), #selector(showSettings))
+        _ = add(menu, L("About Toss", "关于 Toss"), #selector(showAbout))
         menu.addItem(.separator())
         statusItem = NSMenuItem(title: L("Status: Disabled", "状态：已关闭"), action: nil, keyEquivalent: "")
         menu.addItem(statusItem)
@@ -591,6 +592,8 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         let mainMenu = NSMenu()
         let appEntry = NSMenuItem()
         let appMenu = NSMenu(title: "Toss")
+        _ = add(appMenu, L("About Toss", "关于 Toss"), #selector(showAbout))
+        appMenu.addItem(.separator())
         _ = add(appMenu, L("Connection Status", "连接状态"), #selector(showMenuStatus))
         _ = add(appMenu, L("Settings…", "设置…"), #selector(showSettings))
         appMenu.addItem(.separator())
@@ -606,6 +609,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         _ = SettingsStyle.fontsRegistered
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: SettingsStyle.settingsWidth, height: 600),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.appearance = AppAppearance.choice.appearance
         window.title = L("Toss · Settings", "Toss · 设置")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -765,6 +769,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
                     row(L("Connection", "连接"), networkDetailView, [networkStatus, networkButtonView]),
                     row(L("Launch at login", "登录时打开"), loginNote, [login]),
                     row(ToastCopy.strings().notifications, nil, [notifications]),
+                    row(L("Appearance", "外观"), nil, [appearanceMenu()]),
                     row(L("Language", "语言"), nil, [languageMenu()])]), gap: SettingsStyle.settingsFooterGap)
 
         // Rare actions live under More.
@@ -797,7 +802,31 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         refreshStartupUI()
         refreshSettingsUI()
         window.center()
-        SettingsStyle.applyUnifiedWindowStyle(in: window, backgroundColor: SettingsStyle.settingsBackground)
+        SettingsStyle.applyUnifiedWindowStyle(in: window)
+    }
+
+    private func appearanceMenu() -> NSPopUpButton {
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        popup.font = SettingsStyle.sans(13)
+        popup.addItems(withTitles: AppAppearance.allCases.map(\.title))
+        popup.selectItem(at: AppAppearance.allCases.firstIndex(of: AppAppearance.choice) ?? 0)
+        popup.target = self
+        popup.action = #selector(appearanceChosen(_:))
+        popup.setAccessibilityLabel(L("Appearance", "外观"))
+        return popup
+    }
+
+    @objc private func appearanceChosen(_ sender: NSPopUpButton) {
+        let choices = AppAppearance.allCases
+        let index = sender.indexOfSelectedItem
+        guard !uninstalling, choices.indices.contains(index) else { return }
+        let choice = choices[index]
+        AppAppearance.choice = choice
+        if let settingsWindow {
+            SettingsAppearanceTransition.apply(choice.appearance, to: settingsWindow,
+                animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        }
+        menuStatus?.applyAppearance(choice)
     }
 
     // Settings → Language: Follow System (default) and every AppLanguage. Each choice is named in its own
@@ -1011,13 +1040,34 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         window.setFrame(frame, display: true)
     }
 
+    private var tryItReadiness: OnboardingTryItReadiness {
+        if setupRunning || enableTask != nil || lastCode == "preparing_accessibility" { return .preparing }
+        if !enabled {
+            if !permissionsReady || lastCode == "enable_failed" || lastCode == "restore_failed" { return .unavailable }
+            if startup.firstEnableDone && !startup.desiredEnabled { return .shortcutsOff }
+            return runningTargetKinds().isEmpty ? .waitingForChat : .preparing
+        }
+        if runningTargetKinds().isEmpty { return .waitingForChat }
+        // Try the device just paired, even when the other device is already connected.
+        let connections = deviceConnections
+        let device = onboarding?.flow.deviceClass ?? pairedDeviceClass
+        switch device.flatMap({ connections[$0] })?.state ?? .notChecked {
+        case .ready: return .ready
+        case .notChecked, .connecting: return .preparing
+        case .disconnected, .failed: return .deviceUnavailable
+        }
+    }
+
     // Read-only presentation of the live worker and the current transaction.
     // "Enabled" alone is never treated as evidence of an iPad connection.
     private func refreshMenuStatus() {
         var phase = TossTransferPhase.from(code: lastCode)
         if !capturePipeline.running.isEmpty || (phase == .preparing && earlyCapture != nil) { phase = .uploading }
         let summary = statusSummary
-        onboarding?.setTransport(currentConnection.state == .ready ? currentConnection.transportLabel : nil)
+        if let onboarding {
+            onboarding.setTryItReadiness(tryItReadiness)
+            onboarding.setTransport(currentConnection.state == .ready ? currentConnection.transportLabel : nil)
+        }
         menuStatus?.update(.init(connection: currentConnection,
             phase: phase, paired: hasPairing, enabled: enabled,
             canRecheck: !sleeping && !hasActiveWork && !anyWorkerBusy &&
@@ -1057,6 +1107,11 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     @objc private func showMenuStatus() {
         refreshMenuStatus()
         menuStatus?.showPanel()
+    }
+
+    @objc private func showAbout() {
+        NSApp.orderFrontStandardAboutPanel(nil)
+        NSApp.activate()
     }
 
     @objc private func showSettings() {
@@ -1228,7 +1283,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         beginEnable(userInitiated: userInitiated)
     }
 
-    private func targetFor(_ kind: TargetKind) -> ChatTarget {
+    private func targetFor(_ kind: TargetKind) -> FocusedChatTarget {
         switch kind {
         case .chatGPT: return chatGPTTarget
         case .claude: return claudeTarget
@@ -1257,6 +1312,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     @objc private func targetApplicationChanged(_ notification: Notification) {
         guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               let kind = TargetKind.forBundleID(application.bundleIdentifier) else { return }
+        defer { refreshMenuStatus() }
         if notification.name == NSWorkspace.didTerminateApplicationNotification {
             // Only the transaction aimed at the quitting app is cancelled; the
             // other target keeps working and listening continues.
@@ -1591,7 +1647,8 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         } else { trustWaitStarted = nil }
         updateSetupPrompt(SetupWizard.needsIPadAction(result.code) ? result : nil)
         onboarding?.setupCode(result.code, final: false, ipados: result.ipados,
-                              deviceClass: result.deviceClass, osVersion: result.osVersion)
+                              deviceClass: result.deviceClass, osVersion: result.osVersion,
+                              downloadPercent: result.downloadPercent)
         refreshMenuStatus()
     }
 
@@ -1620,8 +1677,13 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         // Paired with only USB working still turns the shortcuts on: Toss is never left dead,
         // but the onboarding stays on its wireless step and the status stays grey.
         guard result.code == "ready" || (result.code == "wifi_unreachable" && hasPairing) else { return }
-        if permissionsReady { autoEnableIfFirstRun() }
-        else if onboarding?.isVisible != true { lastPermissionStep = "accessibility"; requestMissingPermissions() }
+        if permissionsReady {
+            restoreIfPossible()
+            autoEnableIfFirstRun()
+        } else if onboarding?.isVisible != true {
+            lastPermissionStep = "accessibility"
+            requestMissingPermissions()
+        }
     }
 
     // Steps only the user can do on the iPad appear as a prompt on the settings
@@ -1645,6 +1707,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = SetupWizard.title(for: result.code)
         alert.informativeText = SetupWizard.message(for: result)
         alert.addButton(withTitle: L("OK", "好"))
+        SettingsStyle.applyAlertBackground(to: alert)
         setupPrompt = alert
         alert.beginSheetModal(for: window) { [weak self] _ in
             if self?.setupPrompt === alert { self?.setupPrompt = nil }
@@ -1777,6 +1840,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         let controller = onboarding ?? makeOnboarding()
         controller.setAccessibility(permissionsReady)
+        controller.setTryItReadiness(tryItReadiness)
         // Back from "Reopen Toss": continue on the Accessibility step.
         if UserDefaults.standard.bool(forKey: OnboardingPolicy.resumeAccessKey) {
             UserDefaults.standard.removeObject(forKey: OnboardingPolicy.resumeAccessKey)
@@ -1858,6 +1922,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             choose.addButton(withTitle: "iPad"); choose.addButton(withTitle: "iPhone")
             choose.addButton(withTitle: L("Forget Both", "都忘掉"))
             choose.addButton(withTitle: L("Cancel", "取消"))
+            SettingsStyle.applyAlertBackground(to: choose)
             switch choose.runModal() {
             case .alertFirstButtonReturn: kinds = [.iPad]
             case .alertSecondButtonReturn: kinds = [.iPhone]
@@ -1879,6 +1944,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: L("Forget", "忘记"))
         }
         alert.addButton(withTitle: L("Cancel", "取消"))
+        SettingsStyle.applyAlertBackground(to: alert)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         for kind in kinds {
             captureWorkers[kind]?.stop()
@@ -1950,10 +2016,9 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         let queued = startingQueuedPress
         startingQueuedPress = false
         if queued { captureRecord?.queued = queuedBindings[request.startedAt] == nil ? "unbound" : "bound" }
-        // A queued press often starts while the previous paste is still settling in the same chat
-        // (2026-10-28 11:47: three Claude presses failed at once on a transient dialog layer), so
-        // it always goes through the retrying locate below; the activation step is a no-op then.
-        if !queued, ActivationPolicy.isReady(TargetActivator.observe(kind)) {
+        // Reuse the keyboard editor bound at the press when the target is already in front.
+        let frontReady = ActivationPolicy.isReady(TargetActivator.observe(kind))
+        if frontReady, let lease = queuedBindings[request.startedAt] {
             do {
                 setStatus(L("Checking the current window and chat…", "正在检查当前窗口和聊天…"), code: "locating_target")
                 // Speed (提速副本): ask the iPad now, so the screenshot RPC runs
@@ -1962,50 +2027,49 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
                 // every check below; on any failure it is discarded.
                 startEarlyCapture(request, config: config)
                 guard core.activeRequestID == request.id else { return }
-                try beginCapture(request, kind: kind, config: config, lease: targetFor(kind).locateLease())
+                try beginCapture(request, kind: kind, config: config, lease: lease)
                 return
-            } catch TargetFailure.currentThreadUnavailable {
-                // The editor can be present before its focus-dependent current
-                // row is published. Continue through capture-only focus recovery.
             } catch { captureSetupFailed(request, error); return }
         }
-        // 0.7.1: another app (or Space, a minimized/hidden window) is in front.
-        // Jump to the target's own focused window first; the lease checks below
-        // are unchanged and still refuse anything they cannot prove.
-        setStatus(L("Switching to \(kind.displayName)…", "正在切换到 \(kind.displayName)…"), code: "activating_target")
-        // A failed fast locate already owns this screenshot. Keep that request,
-        // including a second tap's device selection; never issue a replacement RPC.
+        // A first press can recover a known composer even when its app already
+        // has focus. A queued press must keep its original destination.
+        let frontWindow = frontReady ? targetFor(kind).focusedWindow() : nil
+        if !frontReady {
+            setStatus(L("Switching to \(kind.displayName)…", "正在切换到 \(kind.displayName)…"), code: "activating_target")
+        }
         if earlyCapture?.id != request.id { startEarlyCapture(request, config: config) }
         guard core.activeRequestID == request.id else { return }
         let task = Task { @MainActor [weak self] in
             do {
-                // Clicks, typing or scrolling never abandon the keypress (Ashley 2026-10-28):
-                // the paste still goes to the chat the shortcut was pressed for.
-                let outcome = try await TargetActivator.bringForward(kind, shouldContinue: { [weak self] in self != nil })
                 guard let self, self.isCurrentActivation(request.id) else { return }
-                switch outcome {
-                case .alreadyFront, .activated: break
-                case .launched: throw TossError.targetLaunched
-                case .failed: throw TossError.activationFailed
+                if queued, self.queuedBindings[request.startedAt] == nil { throw TargetFailure.focusFailed }
+                if !frontReady {
+                    let outcome = try await TargetActivator.bringForward(kind, shouldContinue: { [weak self] in
+                        self?.isCurrentActivation(request.id) == true && self?.newDraftInteraction.intervened == false
+                    })
+                    guard self.isCurrentActivation(request.id) else { return }
+                    switch outcome {
+                    case .alreadyFront, .activated: break
+                    case .launched: throw TossError.targetLaunched
+                    case .failed: throw TossError.activationFailed
+                    }
                 }
                 self.setStatus(L("Checking the current window and chat…", "正在检查当前窗口和聊天…"), code: "locating_target")
-                var lease = try await self.locateAfterActivation(kind, queued: queued)
-                guard self.isCurrentActivation(request.id) else { return }
-                // A queued press whose chat was switched away: go back to that chat first. If that
-                // cannot be proven, beginCapture marks it and the picture goes to the clipboard instead.
-                if let bound = self.queuedBindings[request.startedAt], !bound.sameDestination(as: lease) {
-                    let target = self.targetFor(kind)
-                    self.setStatus(L("Going back to the chat you pressed in…", "正在回到你按快捷键时的聊天…"), code: "locating_target")
-                    var current = lease
-                    let back = try await QueuedDestinationPolicy.restore(
-                        isBound: { current = try target.locateLease(); return bound.sameDestination(as: current) },
-                        raiseWindow: { try await target.raiseLeaseWindow(bound) },
-                        openConversation: { try target.openLeaseConversation(bound) },
-                        pause: { try await Task.sleep(nanoseconds: 120_000_000) })
+                let lease: any ChatLease
+                if let bound = self.queuedBindings[request.startedAt] {
+                    try self.targetFor(kind).revalidateLease(bound, requireFocused: true)
+                    lease = bound
+                } else {
+                    guard let expectedWindow = frontReady ? frontWindow : self.targetFor(kind).focusedWindow()
+                    else { throw TargetFailure.windowUnavailable }
+                    // AX discovery runs on MainActor. Allow the second tap to
+                    // finish choosing a device before starting a slow search.
+                    let delay = self.selectionDeadline(pressedAt: request.startedAt) - ProcessInfo.processInfo.systemUptime
+                    if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
                     guard self.isCurrentActivation(request.id) else { return }
-                    if back { lease = current }
-                    self.captureRecord?.queued = back ? "bound-returned" : "bound-not-provable"
+                    lease = try await self.locateAfterActivation(kind, expectedWindow: expectedWindow, queued: queued)
                 }
+                guard self.isCurrentActivation(request.id) else { return }
                 self.activationTask = nil
                 // Its own catch: once activationTask is cleared and a transaction exists, the
                 // outer catch's isCurrentActivation() is false and would drop the error, leaving
@@ -2147,20 +2211,23 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     // Right after activation (or a Space switch) the web view may still be
     // publishing its window/AX tree. Only these not-yet-visible failures are
     // re-read, briefly; a found composer or chat is never second-guessed.
-    private func locateAfterActivation(_ kind: TargetKind, queued: Bool = false) async throws -> any ChatLease {
+    private func locateAfterActivation(_ kind: TargetKind, expectedWindow: AXUIElement, queued: Bool = false) async throws -> any ChatLease {
+        let chatTarget = targetFor(kind)
         var settling: Set<TargetFailure> = [.windowUnavailable, .windowsAmbiguous, .treeUnavailable,
-            .webAreaUnavailable, .composerUnavailable, .composersAmbiguous, .conversationUnavailable]
+            .webAreaUnavailable, .composerUnavailable, .composersAmbiguous, .conversationUnavailable, .focusFailed]
         // A queued press: the previous paste may still hold a short-lived dialog layer; wait up to
         // ~1.2 s for it. A dialog that stays is still refused (nothing is pasted under it).
         if queued { settling.insert(.modalPresent) }
         let attempts = QueuedDestinationPolicy.locateAttempts(queued: queued)
         var attempt = 0
         while true {
+            guard let window = chatTarget.focusedWindow(), CFEqual(window, expectedWindow)
+            else { throw TargetFailure.targetChanged }
             do {
-                return try await targetFor(kind).locateForCaptureLease(shouldContinue: { [weak self] pid in
+                return try await chatTarget.locateForCaptureLease(shouldContinue: { [weak self] _ in
                     guard let self else { return false }
                     return self.enabled && self.newDraftInteraction.isObserving &&
-                        !self.newDraftInteraction.interventionPIDs.contains(pid)
+                        !self.newDraftInteraction.intervened
                 })
             }
             catch let error as TargetFailure where attempt < attempts && settling.contains(error) {
@@ -2201,7 +2268,6 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
                                       image: early.image, deviceClass: early.deviceClass)
             transaction?.destinationChanged = destinationChanged
             transaction?.receivedAt = early.receivedAt
-            startEarlyFocus(request.id, kind: kind, lease: lease)
             showCaptureStatus(requestID: early.uuid)
             if let result = early.result {
                 deliverCaptureResult(request, uuid: early.uuid, image: early.image, data: result.data, exitCode: result.exitCode)
@@ -2214,7 +2280,6 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         transaction = Transaction(id: request.id, uuid: uuid, lease: lease, kind: kind,
                                   image: image, deviceClass: deviceClass)
         transaction?.destinationChanged = destinationChanged
-        startEarlyFocus(request.id, kind: kind, lease: lease)
         releaseAbandonedCapture()
         try captureWorker.capture(configuration: workerConfiguration(config),
             requestID: uuid, file: image, timeout: 40) { [weak self] data, exitCode in
@@ -2233,16 +2298,6 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         } else {
             setStatus(L("Capturing a new \(deviceEN) screenshot…", "正在截取 \(deviceZH) 屏幕…"), code: "capturing")
         }
-    }
-
-    private func startEarlyFocus(_ id: UInt64, kind: TargetKind, lease: any ChatLease) {
-        earlyFocusTask?.task.cancel()
-        let chatTarget = targetFor(kind)
-        earlyFocusTask = (id, Task { @MainActor [weak self] in
-            guard self?.transaction?.id == id else { return }
-            // Best effort: beginAppend() focuses (and fully checks) again anyway.
-            try? await chatTarget.focusLease(lease)
-        })
     }
 
     private func captureSetupFailed(_ request: HotkeyRequest, _ error: Error) {
@@ -2399,18 +2454,11 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
                 // Queued press, and its chat is not the one it was pressed in: keep the picture on the
                 // clipboard with the manual-paste notice (option b) rather than paste into this chat.
                 if self.transaction?.destinationChanged == true { throw TargetFailure.conversationChanged }
-                if let early = self.earlyFocusTask, early.id == tx.id { await early.task.value }
-                self.earlyFocusTask = nil
-                // If the user switched apps or clicked elsewhere while the screenshot was on its way,
-                // bring the original chat back first; focusLease alone fails when another app is in
-                // front and would drop to the manual-paste fallback (Ashley: paste in the original place).
-                try await self.refocusIfUserMoved(tx, chatTarget)
-                // focus() checks focus cheaply; the full lease check runs right before Cmd+V.
-                try await self.retryingSettlingTree(tx) { try await chatTarget.focusLease(tx.lease) }
+                try self.validateUninterruptedFocus(tx)
                 try Task.checkCancellation()
                 guard self.enabled, self.transaction?.id == tx.id else { throw TossError.cancelled }
                 try await self.waitForReleasedKeys(tx)
-                try await self.refocusIfUserMoved(tx, chatTarget)
+                try self.validateUninterruptedFocus(tx)
                 // A previous Cmd+V that was never confirmed may still be waiting in a busy target:
                 // publishing this picture at once could let that late paste insert it (a double
                 // paste). Give it the same 1.5 s an attachment normally needs to show up.
@@ -2428,7 +2476,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
                 var foregroundRetries = 0
                 while true {
                     try await self.waitForReleasedKeys(tx)
-                    try await self.refocusIfUserMoved(tx, chatTarget)
+                    try self.validateUninterruptedFocus(tx)
                     try await self.retryingSettlingTree(tx) { try chatTarget.revalidateLease(tx.lease, requireFocused: true) }
                     try clipboard.validate()
                     try Task.checkCancellation()
@@ -2546,8 +2594,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
                 self.transaction?.pasteConsumptionConfirmed = true
                 self.sighter.cancel()
                 let prePasteTiles = self.prePaste?.tiles ?? []
-                let chatCard = tx.kind == .chatGPT ? self.chatGPTTarget.latestConfirmedChatCard : nil
-                let followsChatCard = chatCard != nil
+                let followsChatCard = tx.kind == .chatGPT
                 // Chat can shift the existing tile during the whole landing.
                 // Other layouts keep the short, size-only growth probe.
                 if let confirmedTile = chatTarget.latestConfirmedAttachmentFrame {
@@ -2557,11 +2604,11 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
                     // Codex tiles never grow; a Claude card ends at its remembered size (unknown: no early release).
                     let expectedFinal: CGSize? = claude
                         ? AttachmentSighting.loadMemory(app).flatMap { m in m.finalWidth.flatMap { w in m.finalHeight.map { CGSize(width: w, height: $0) } } }
-                        : confirmedTile.size
+                        : (followsChatCard ? nil : confirmedTile.size)
                     self.landingSettle.begin(id)
                     self.grower.follow(composer: tx.lease.composerElement, filename: tx.image.lastPathComponent,
                                        from: confirmedTile, duration: followsChatCard ? CaptureCardTiming.landingTotal + 0.1 : 0.6,
-                                       expectedFinal: expectedFinal, trackingCard: chatCard) { rect in
+                                       expectedFinal: expectedFinal, followPosition: followsChatCard) { rect in
                         DispatchQueue.main.async { [weak self] in
                             guard let self else { return }
                             if followsChatCard { self.captureAnimation.followConfirmedChatCard(requestID: id, frameAX: rect) }
@@ -2722,25 +2769,11 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     // The user clicked, typed or scrolled since the last focus (Ashley 2026-10-28: never give
     // up, paste in the original place): bring the leased window back and put the keyboard in
     // the leased composer again. The lease check right before Cmd+V still refuses another chat.
-    private func refocusIfUserMoved(_ tx: Transaction, _ chatTarget: ChatTarget) async throws {
-        // She may click the other app again while Toss brings the chat back (2026-10-28 13:29): try a
-        // few times, then give up to the manual-paste path; Cmd+V still needs the verified composer.
-        for attempt in 1...QueuedDestinationPolicy.refocusAttempts {
-            guard newDraftInteraction.intervened || NSWorkspace.shared.frontmostApplication?.processIdentifier != tx.lease.pid
-            else { return }
-            newDraftInteraction.start() // restarts the watch, clearing the flag
-            if NSWorkspace.shared.frontmostApplication?.processIdentifier != tx.lease.pid {
-                _ = try await TargetActivator.bringForward(tx.kind)
-            }
-            do {
-                try await retryingSettlingTree(tx) { try await chatTarget.focusLease(tx.lease) }
-                return
-            } catch let error as TargetFailure where attempt < QueuedDestinationPolicy.refocusAttempts
-                        && (error == .focusFailed || error == .targetChanged)
-                        && NSWorkspace.shared.frontmostApplication?.processIdentifier != tx.lease.pid {
-                try await Task.sleep(nanoseconds: 120_000_000) // another app took the front again
-            }
-        }
+    private func validateUninterruptedFocus(_ tx: Transaction) throws {
+        guard newDraftInteraction.isObserving,
+              !newDraftInteraction.intervened,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == tx.lease.pid
+        else { throw TargetFailure.targetChanged }
     }
 
     private func preserveReceivedCapture(error: Error) -> Bool {
@@ -2814,8 +2847,6 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         sighter.cancel()
         predictedSlot = nil
         cancelActivation()
-        earlyFocusTask?.task.cancel()
-        earlyFocusTask = nil
         newDraftInteraction.stop()
         appendInteraction.stop()
         if cancelProcess && capturePipeline.delivering == nil {
@@ -3033,14 +3064,10 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             return false
         }
         if capturePipeline.running.count + capturePipeline.waitingCount > 1 { busyRepeatsTotal += 1 }
+        let kind: TargetKind = chord == .options ? .chatGPT : .claude
+        if bindingCaptured { queuedBindings[press.at] = binding }
+        else { queuedBindings[press.at] = try? targetFor(kind).locateLease() }
         pumpCaptures()
-        // A busy press binds at admission. The first press uses the ordinary
-        // activate/locate path immediately, including when its app is in the back.
-        if press.queued {
-            let kind: TargetKind = chord == .options ? .chatGPT : .claude
-            if bindingCaptured { queuedBindings[press.at] = binding }
-            else if let lease = try? targetFor(kind).locateLease() { queuedBindings[press.at] = lease }
-        }
         startQueuedPress(waited: 1)
         updateTransferNotice()
         return true
@@ -3165,20 +3192,26 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateTransferNotice() {
-        let candidates = capturePipeline.running.values.sorted { $0.at < $1.at } + capturePipeline.ready
-        let current = deliveryCaptureID.flatMap { core.isBusy && slowPipelineIDs.contains($0) ? $0 : nil }
-        let waiting = candidates.compactMap { pipelineCaptures[$0.id]?.uuid }
-            .first { slowPipelineIDs.contains($0) }
-        guard let uuid = current ?? waiting else { captureAnimation.hideTransferNotice(); return }
-        let progress = pipelineProgress[uuid]
+        guard let press = capturePipeline.transferNoticePress(deliveryActive: core.isBusy,
+                                                              manualDeliveryPaused: manualDeliveryPaused) else {
+            captureAnimation.hideTransferNotice()
+            return
+        }
+        // Queued requests already have a press ID, before a worker assigns a transfer UUID.
+        let uuid = capturePipeline.delivering?.id == press.id ? deliveryCaptureID : pipelineCaptures[press.id]?.uuid
+        let progress = uuid.flatMap { pipelineProgress[$0] }
+        let queued = capturePipeline.waiting.filter { $0.id != press.id }.count
         let title = TransferNotice.text(received: progress?.received ?? 0,
-            expected: progress?.expected ?? 0, queued: capturePipeline.waitingCount)
-        captureAnimation.showTransferNotice(title, requestID: uuid) { [weak self] in
-            guard let self, self.slowPipelineIDs.contains(uuid),
-                  self.deliveryCaptureID == uuid || self.pipelineCaptures.values.contains(where: { $0.uuid == uuid }) else { return }
+            expected: progress?.expected ?? 0, queued: queued)
+        captureAnimation.showTransferNotice(title, requestID: String(press.id)) { [weak self] in
+            guard let self,
+                  self.capturePipeline.transferNoticePress(deliveryActive: self.core.isBusy,
+                                                           manualDeliveryPaused: self.manualDeliveryPaused)?.id == press.id else { return }
             self.cancelCurrent()
         }
-        if !core.isBusy { setStatus(title.replacingOccurrences(of: "\n", with: " · "), code: "capture_slow") }
+        if !core.isBusy, let uuid, slowPipelineIDs.contains(uuid) {
+            setStatus(title.replacingOccurrences(of: "\n", with: " · "), code: "capture_slow")
+        }
     }
 
     // Only a complete, valid image survives a link-wide failure. A pending request is
@@ -3671,6 +3704,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.messageText = title; alert.informativeText = text
         alert.addButton(withTitle: L("OK", "好"))
+        SettingsStyle.applyAlertBackground(to: alert)
         alert.runModal()
     }
     @objc private func confirmUninstall() {
@@ -3756,7 +3790,6 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         deviceWakers.values.forEach { $0.stopForUninstall() }
         appendTask?.cancel(); appendTask = nil
         activationTask?.task.cancel(); activationTask = nil
-        earlyFocusTask?.task.cancel(); earlyFocusTask = nil
         sighter.cancel(); grower.cancel()
         newDraftInteraction.stop(); appendInteraction.stop()
         transaction?.clipboard?.restoreIfStillOwned()
@@ -3785,7 +3818,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     // latter preserves its original fail-before-deletion script contract.
     static func clearOnboardingPreferences(in defaults: UninstallPreferenceClearing = UserDefaults.standard) {
         for key in [OnboardingPolicy.seenKey, OnboardingPolicy.wirelessKey, OnboardingPolicy.resumeAccessKey,
-                    OnboardingPolicy.autoRelaunchKey, USBSetupDismissals.key, AppLanguage.key, reopenSettingsKey] {
+                    OnboardingPolicy.autoRelaunchKey, USBSetupDismissals.key, AppLanguage.key, AppAppearance.key, reopenSettingsKey] {
             defaults.removeObject(forKey: key)
         }
         _ = defaults.synchronize()

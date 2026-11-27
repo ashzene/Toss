@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 
-VERSION, BUILD = "1.0.8", "113"
+VERSION, BUILD = "1.1.0", "176"
 DEFAULT_IDENTITY = "Toss Local Signing"
 
 project = Path(__file__).resolve().parent.parent
@@ -31,7 +31,17 @@ parser.add_argument("--identity", default=os.environ.get("TOSS_SIGN_IDENTITY"),
                     help="code-signing identity; default: the stable local one if present, else ad-hoc")
 parser.add_argument("--dmg", action="store_true", help="also create the disk image next to the app")
 parser.add_argument("--zip", action="store_true", help=f"also create Toss {VERSION} Nightly for iPhone+iPad.app.zip next to the app")
+parser.add_argument("--trial-summary", help="build a DMG and register it in this copy's version catalog")
+parser.add_argument("--trial-change", action="append", default=[], help="add a change to the trial build notes")
 args = parser.parse_args()
+if args.trial_summary is not None:
+    if not args.trial_summary.strip() or any(not change.strip() for change in args.trial_change):
+        parser.error("trial notes must contain text")
+    trial_publisher = project.parents[1] / "Toss 版本管理器" / "publish-trial.py"
+    if not trial_publisher.is_file():
+        parser.error("the version catalog must sit alongside the edition folder")
+elif args.trial_change:
+    parser.error("--trial-change requires --trial-summary")
 if args.identity is None:
     found = subprocess.run(["/usr/bin/security", "find-identity", "-p", "codesigning"],
                            capture_output=True, text=True).stdout
@@ -62,6 +72,7 @@ subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-parse-as-library", "
 info = {"CFBundleIdentifier": "io.github.ashzene.toss", "CFBundleName": "Toss",
     "CFBundleDisplayName": "Toss", "CFBundleExecutable": "Toss",
     "CFBundlePackageType": "APPL", "CFBundleShortVersionString": VERSION, "CFBundleVersion": BUILD,
+    "TossSupportedDevices": ["iPhone", "iPad"],
     "LSUIElement": True, "LSMinimumSystemVersion": "14.0", "NSHighResolutionCapable": True,
     "LSArchitecturePriority": ["arm64"],
     "CFBundleDevelopmentRegion": "en", "CFBundleLocalizations": ["en"],
@@ -140,9 +151,13 @@ print("Built and signature-verified. App was NOT launched: " + str(app))
 subprocess.run(["/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
                 "-u", str(app)], check=False, stderr=subprocess.DEVNULL)
 
-if args.dmg:
+if args.dmg or args.trial_summary is not None:
     subprocess.run([sys.executable, str(project / "scripts/package-installer.py"),
                     "--payload", str(app), "--output", str(out), "--identity", args.identity], check=True)
+
+if args.trial_summary is not None:
+    subprocess.run([sys.executable, str(trial_publisher), "--project", str(project), "--output", str(out),
+                    f"--summary={args.trial_summary}", *[f"--change={change}" for change in args.trial_change]], check=True)
 
 if args.zip:
     # --sequesterRsrc keeps extended attributes in __MACOSX/ instead of beside the files: without it

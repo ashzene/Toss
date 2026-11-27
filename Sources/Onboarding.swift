@@ -12,6 +12,10 @@ enum OnboardingStep: Int, CaseIterable {
 
 enum OnboardingMark: Equatable { case none, wait, ok, fail }
 
+enum OnboardingTryItReadiness: Equatable {
+    case preparing, waitingForChat, shortcutsOff, unavailable, deviceUnavailable, ready
+}
+
 // Whether Toss's menu-bar icon can be seen (Ashley 2026-10-30: 「顶上没有 toss」). macOS 26 has no API to
 // turn on an app's own "Allow in the Menu Bar" switch, so Toss detects it and walks the user to it.
 enum MenuIconVisibility: Equatable { case visible, hidden, notch }
@@ -52,10 +56,13 @@ struct OnboardingFlow: Equatable {
     var ipados: String?
     var deviceClass: DeviceClass?
     var osVersion: String?
+    private(set) var downloadPercent: Int?
     var waitingForUSBSince: Double?
     var developerModeNeededSince: Double?
     var trustSince: Double?      // first trust_needed, for the replug hint after 30 s
     var tossed = false
+    var tryItReadiness: OnboardingTryItReadiness = .preparing
+    var showsShortcutRows: Bool { step == .done || (step == .tryIt && tryItReadiness == .ready) }
     var menuIcon: MenuIconVisibility = .visible
     var includesMenuBar = false      // the menu-bar step is part of this run (sticky once shown)
     var menuBarRequested = false     // System Settings was opened at Menu Bar
@@ -91,7 +98,8 @@ struct OnboardingFlow: Equatable {
         case "unsupported_device", "mixed_usb_devices": return .cable
         case "trust_needed": return .trust
         case "developer_mode_auto", "developer_mode_needed", "ipad_restarting", "developer_mode_confirm": return .devmode
-        case "pairing_wireless", "preparing_image", "pairing_failed", "developer_image_failed": return .prepare
+        case "pairing_wireless", "downloading_image", "preparing_image",
+             "pairing_failed", "developer_image_failed", "developer_image_download_failed": return .prepare
         case "wifi_waiting", "wifi_unreachable", "ready": return .wifi
         default: return nil
         }
@@ -115,10 +123,12 @@ struct OnboardingFlow: Equatable {
     }
 
     mutating func receive(code: String, final: Bool, ipados: String?,
-                          deviceClass: DeviceClass? = nil, osVersion: String? = nil, at now: Double) {
+                          deviceClass: DeviceClass? = nil, osVersion: String? = nil,
+                          downloadPercent: Int? = nil, at now: Double) {
         if self.code != code || self.final != final { developerModeNeededSince = nil }
         self.code = code
         self.final = final
+        self.downloadPercent = code == "downloading_image" && !final ? downloadPercent : nil
         updateTime(at: now)
         if ["no_usb_ipad", "multiple_usb_ipads", "mixed_usb_devices", "unsupported_device", "not_paired"].contains(code) {
             self.deviceClass = nil; self.ipados = nil; self.osVersion = nil
@@ -352,8 +362,18 @@ struct OnboardingCopy {
                                  t("菜单栏图标太多，放不下了。", "The menu bar is too full to show it."))
             case .hidden: return (.wait, t("正在等你打开 Toss 的开关…", "Waiting for you to switch Toss on…"), nil)
             }
-        case .tryIt: return mark == .ok ? (.ok, t("截图已经贴进输入框 ✓", "The screenshot is in the message box ✓"), nil)
-                                        : (.wait, t("正在等你按快捷键…", "Waiting for a shortcut…"), nil)
+        case .tryIt:
+            if mark == .ok { return (.ok, t("截图已经贴进输入框 ✓", "The screenshot is in the message box ✓"), nil) }
+            switch flow.tryItReadiness {
+            case .preparing: return (.wait, t("正在准备 Toss…", "Turning on…"), nil)
+            case .waitingForChat: return (.wait, t("等 ChatGPT / Codex 或 Claude 打开。", "Waiting for ChatGPT / Codex or Claude to open."), nil)
+            case .shortcutsOff: return (.wait, t("已关闭 · 快捷键暂停", "Off · Shortcuts are paused"), nil)
+            case .unavailable:
+                return (.fail, t("还没准备好", "Not ready"),
+                        t("自动恢复没准备好。在设置里检查配对和权限。", "Auto-resume is not ready. Check pairing and permissions in Settings."))
+            case .deviceUnavailable: return (.wait, t("截图还没准备好，Toss 会重试。", "Not ready for screenshots. Toss will retry."), nil)
+            case .ready: return (.wait, t("正在等你按快捷键…", "Waiting for a shortcut…"), nil)
+            }
         default: break
         }
         if mark == .ok {
@@ -378,6 +398,8 @@ struct OnboardingCopy {
                                          t("拔下数据线再插上，\(deviceZH) 会再问一次。", "Unplug the cable and plug it in again; the \(deviceEN) asks again."))
             case "pairing_failed": return (.fail, t("无线配对没有成功。", "Wireless pairing didn't finish."),
                                            t("保持 \(deviceZH) 解锁、数据线连着，再试一次。", "Keep the \(deviceEN) unlocked and connected, then try again."))
+            case "developer_image_download_failed": return (.fail, t("截图组件下载失败。", "The screenshot component couldn't download."),
+                                                            t("请检查网络连接，然后重试。", "Check your internet connection and try again."))
             case "developer_image_failed": return (.fail, t("截图组件没有装好。", "The screenshot component didn't install."),
                                                    t("Mac 要能上网，\(deviceZH) 保持解锁，再试一次。", "Needs internet and an unlocked \(deviceEN). Try again."))
             case "wifi_unreachable": return (.fail, t("在网络上找不到这台 \(deviceZH)。", "Can't find the \(deviceEN) on the network."),
@@ -407,7 +429,8 @@ struct OnboardingCopy {
         case "developer_mode_confirm": return (.wait, t("在 \(deviceZH) 的弹窗里点「打开」，输入锁屏密码", "On your \(deviceEN), tap Turn On and enter your passcode"),
                                                    t("输完 Toss 会自动继续。", "Toss continues by itself."))
         case "pairing_wireless": return (.wait, t("正在建立无线配对…", "Setting up wireless pairing…"), nil)
-        case "preparing_image": return (.wait, t("正在下载并安装截图组件…\n第一次要联网，网慢时要几分钟", "Downloading the screenshot component…\nNeeds internet the first time; can take a few minutes"), nil)
+        case "downloading_image": return (.wait, t("正在下载截图组件…", "Downloading the screenshot component…"), nil)
+        case "preparing_image": return (.wait, t("正在安装截图组件…", "Installing the screenshot component…"), nil)
         case "wifi_waiting": return (.wait, t("USB 已连接，正在设置无线连接…", "USB is connected; setting up wireless…"),
                                      t("插着线已经能截图，但这一步要等无线好了才算完成。", "USB already works, but this step needs wireless."))
         default: return (.wait, t("正在等待 \(deviceZH)…", "Waiting for the \(deviceEN)…"), nil)
@@ -495,11 +518,19 @@ final class OnboardingController: NSObject, NSWindowDelegate {
         flow.accessibility = granted; render(); scheduleAdvance()
     }
     func setupCode(_ code: String, final: Bool, ipados: String?,
-                   deviceClass: DeviceClass? = nil, osVersion: String? = nil) {
+                   deviceClass: DeviceClass? = nil, osVersion: String? = nil, downloadPercent: Int? = nil) {
         flow.receive(code: code, final: final, ipados: ipados,
-                     deviceClass: deviceClass, osVersion: osVersion, at: now()); render(); scheduleAdvance()
+                     deviceClass: deviceClass, osVersion: osVersion,
+                     downloadPercent: downloadPercent, at: now())
+        render()
+        scheduleAdvance()
     }
     func setDeviceClass(_ value: DeviceClass?) { flow.setDeviceClass(value); render() }
+    func setTryItReadiness(_ value: OnboardingTryItReadiness) {
+        guard flow.tryItReadiness != value else { return }
+        flow.tryItReadiness = value
+        if flow.step == .tryIt { render() }
+    }
     // "USB" or "Wi-Fi" for the done step's iPad row, from the live connection.
     private(set) var transport: String?
     func setTransport(_ label: String?) { guard transport != label else { return }; transport = label; shown = nil; render() }
@@ -633,17 +664,30 @@ final class OnboardingController: NSObject, NSWindowDelegate {
     }
 
     private var shown: String?
+    private var downloadReadout: (bar: OnboardingDownloadProgress, label: NSTextField)?
 
     func render() {
         let t = now()
         flow.updateTime(at: t)
         // Rebuild only when something visible changed, so the pulsing dot and the activity bar keep running.
         let (mark, text, sub) = copy.status(flow, at: t)
+        let why = flow.step == .tryIt && !flow.showsShortcutRows ? "" : copy.why(flow.step)
         let developerHint = flow.showsDeveloperModeHint(at: t) ? copy.developerModeHint : ""
         let cancellable = flow.showsCancel(setupRunning: setupRunningProbe?() == true, at: t)
-        let signature = "\(developerHint) \(flow.step) \(mark) \(text) \(sub ?? "") \(copy.primary(flow, at: t)) \(flow.showsPrimary(at: t)) \(flow.skippable) \(cancellable) \(transport ?? "")"
-        guard signature != shown else { return }
+        let prepareActivity = mark == .wait &&
+            (flow.step == .prepare || (flow.step == .wifi &&
+                                       (flow.code == "downloading_image" || flow.code == "preparing_image")))
+        let downloadPercent = prepareActivity ? flow.downloadPercent : nil
+        let signature = "\(developerHint) \(flow.step) \(why) \(mark) \(text) \(sub ?? "") \(copy.primary(flow, at: t)) \(flow.showsPrimary(at: t)) \(flow.skippable) \(cancellable) \(transport ?? "") \(downloadPercent != nil)"
+        if signature == shown {
+            if let downloadPercent, let readout = downloadReadout, readout.bar.percent != downloadPercent {
+                readout.bar.percent = downloadPercent
+                readout.label.stringValue = (Double(downloadPercent) / 100).formatted(.percent)
+            }
+            return
+        }
         shown = signature
+        downloadReadout = nil
         let inner = SettingsStyle.width - 2 * SettingsStyle.margin
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
         stack.addArrangedSubview(label(copy.stepLine(flow), SettingsStyle.sans(12), SettingsStyle.muted))
@@ -655,7 +699,6 @@ final class OnboardingController: NSObject, NSWindowDelegate {
         stack.addArrangedSubview(segments)
         stack.addArrangedSubview(gap(26))
         stack.addArrangedSubview(label(copy.title(flow.step), SettingsStyle.serif(26), SettingsStyle.ink, width: inner))
-        let why = copy.why(flow.step)
         if !why.isEmpty { stack.addArrangedSubview(gap(10)); stack.addArrangedSubview(label(why, SettingsStyle.sans(14), SettingsStyle.muted, width: inner)) }
         let steps = copy.howto(flow.step)
         if !steps.isEmpty {
@@ -674,13 +717,26 @@ final class OnboardingController: NSObject, NSWindowDelegate {
                 stack.addArrangedSubview(row); stack.addArrangedSubview(hairline(inner))
             }
         }
-        if flow.step == .prepare && flow.mark(at: t) == .wait {
-            let bar = SettingsActivityBar(); bar.translatesAutoresizingMaskIntoConstraints = false
-            bar.widthAnchor.constraint(equalToConstant: inner).isActive = true
-            bar.heightAnchor.constraint(equalToConstant: 2).isActive = true
-            stack.addArrangedSubview(gap(18)); stack.addArrangedSubview(bar); bar.animating = true
+        if prepareActivity {
+            let bar = OnboardingDownloadProgress(percent: downloadPercent, label: text)
+            stack.addArrangedSubview(gap(18))
+            if let downloadPercent {
+                let percent = label((Double(downloadPercent) / 100).formatted(.percent),
+                                    SettingsStyle.sans(12.5), SettingsStyle.ink)
+                percent.setContentHuggingPriority(.required, for: .horizontal)
+                percent.setContentCompressionResistancePriority(.required, for: .horizontal)
+                let row = NSStackView(views: [bar, percent])
+                row.alignment = .centerY
+                row.spacing = 10
+                row.widthAnchor.constraint(equalToConstant: inner).isActive = true
+                stack.addArrangedSubview(row)
+                downloadReadout = (bar, percent)
+            } else {
+                bar.widthAnchor.constraint(equalToConstant: inner).isActive = true
+                stack.addArrangedSubview(bar)
+            }
         }
-        if flow.step == .tryIt || flow.step == .done {
+        if flow.showsShortcutRows {
             stack.addArrangedSubview(gap(22)); stack.addArrangedSubview(hairline(inner))
             func keys(_ symbol: String) -> NSView {
                 let plus = label("+", SettingsStyle.sans(12), SettingsStyle.muted)
@@ -736,7 +792,7 @@ final class OnboardingController: NSObject, NSWindowDelegate {
         if flow.showsStaleAccessHint(at: t) {
             right.append(SettingsPill(copy.reopen, kind: .quiet, target: self, action: #selector(reopen)))
         }
-        if flow.step == .wifi && flow.mark(at: t) == .fail {
+        if flow.step == .wifi && mark == .fail && flow.code != "developer_image_download_failed" {
             right.append(SettingsPill(copy.cableOnly, kind: .quiet, target: self, action: #selector(cableOnly)))
         }
         if flow.showsPrimary(at: t) {
@@ -811,6 +867,86 @@ private final class OnboardingDot: NSView {
     required init?(coder: NSCoder) { return nil }
     override func draw(_ dirtyRect: NSRect) {
         color.setFill(); NSBezierPath(ovalIn: NSRect(x: 0, y: (bounds.height - 8) / 2, width: 8, height: 8)).fill()
+    }
+}
+
+private final class OnboardingDownloadProgress: NSView {
+    private let fill = CALayer()
+    private var animatedWidth: CGFloat = 0
+    var percent: Int? {
+        didSet {
+            needsLayout = true
+            setAccessibilityValue(percent)
+        }
+    }
+
+    init(percent: Int?, label: String) {
+        self.percent = percent
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 4).isActive = true
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.addSublayer(fill)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.progressIndicator)
+        setAccessibilityLabel(label)
+        if let percent {
+            setAccessibilityMinValue(0)
+            setAccessibilityMaxValue(100)
+            setAccessibilityValue(percent)
+        } else {
+            NSWorkspace.shared.notificationCenter.addObserver(
+                self, selector: #selector(updateMotion),
+                name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        }
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    @objc private func updateMotion() { needsLayout = true }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = SettingsStyle.line.cgColor
+            fill.backgroundColor = SettingsStyle.ink.cgColor
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+        let trackWidth = bounds.width
+        let radius = bounds.height / 2
+        let width = percent.map { trackWidth * CGFloat($0) / 100 } ?? trackWidth * 0.24
+        let x = percent == nil ? (trackWidth - width) / 2 : 0
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.cornerRadius = radius
+        fill.cornerRadius = min(radius, width / 2)
+        fill.frame = CGRect(x: x, y: 0, width: width, height: bounds.height)
+        CATransaction.commit()
+
+        guard percent == nil, trackWidth > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            fill.removeAnimation(forKey: "slide")
+            return
+        }
+        if animatedWidth != trackWidth || fill.animation(forKey: "slide") == nil {
+            animatedWidth = trackWidth
+            let slide = CABasicAnimation(keyPath: "position.x")
+            slide.fromValue = width / 2
+            slide.toValue = trackWidth - width / 2
+            slide.duration = 1.2
+            slide.autoreverses = true
+            slide.repeatCount = .infinity
+            slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            fill.add(slide, forKey: "slide")
+        }
     }
 }
 

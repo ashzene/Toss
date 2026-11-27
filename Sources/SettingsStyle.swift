@@ -3,9 +3,136 @@ import SwiftUI
 import CoreText
 import QuartzCore
 
+enum AppAppearance: String, CaseIterable {
+    case system, light, dark
+
+    static let key = "Toss.appearance"
+
+    static var choice: Self {
+        get { UserDefaults.standard.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .system }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
+    }
+
+    var title: String {
+        switch self {
+        case .system: return L("Follow System", "跟随系统")
+        case .light: return L("Light", "浅色")
+        case .dark: return L("Dark", "深色")
+        }
+    }
+
+    @MainActor var appearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+@MainActor
+enum SettingsAppearanceTransition {
+    static func apply(_ appearance: NSAppearance?, to window: NSWindow, animated: Bool) {
+        let palette: [NSAppearance.Name] = [.aqua, .darkAqua]
+        let oldAppearance = window.effectiveAppearance
+        let target = appearance ?? NSApp.effectiveAppearance
+        let content = window.contentView
+        let outgoing = content?.subviews.compactMap { $0 as? SettingsAppearanceCover }.first
+        guard animated, window.isVisible, !window.isMiniaturized, let content else {
+            outgoing?.removeFromSuperview()
+            window.appearance = appearance
+            return
+        }
+        guard oldAppearance.bestMatch(from: palette) != target.bestMatch(from: palette) else {
+            window.appearance = appearance
+            return
+        }
+
+        let previousOpacity = outgoing?.displayedOpacity ?? 0
+        outgoing?.removeFromSuperview()
+        let frame = content.bounds
+        content.layoutSubtreeIfNeeded()
+        guard let bitmap = content.bitmapImageRepForCachingDisplay(in: frame) else {
+            window.appearance = appearance
+            return
+        }
+        oldAppearance.performAsCurrentDrawingAppearance {
+            content.cacheDisplay(in: frame, to: bitmap)
+        }
+        var background: CGColor = SettingsStyle.paper.cgColor
+        oldAppearance.performAsCurrentDrawingAppearance { background = SettingsStyle.background.cgColor }
+        guard let snapshot = bitmap.cgImage,
+              let image = composite(snapshot, background: background,
+                                    previous: outgoing?.image, opacity: previousOpacity) else {
+            window.appearance = appearance
+            return
+        }
+        let cover = SettingsAppearanceCover(frame: frame, image: image)
+        content.addSubview(cover, positioned: .above, relativeTo: nil)
+        window.appearance = appearance
+        content.displayIfNeeded()
+        cover.fadeOut()
+    }
+
+    // CacheDisplay can leave the area behind the controls transparent. Bake
+    // the old window color in, including the visible blend on a quick reversal.
+    private static func composite(_ snapshot: CGImage, background: CGColor,
+                                  previous: CGImage?, opacity: Float) -> CGImage? {
+        let size = CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height)
+        guard let context = CGContext(data: nil, width: snapshot.width, height: snapshot.height,
+                                      bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.setFillColor(background)
+        context.fill(size)
+        context.draw(snapshot, in: size)
+        if let previous, opacity > 0 {
+            context.setAlpha(CGFloat(opacity))
+            context.draw(previous, in: size)
+        }
+        return context.makeImage()
+    }
+}
+
+private final class SettingsAppearanceCover: NSView {
+    let image: CGImage
+    var displayedOpacity: Float { layer?.presentation()?.opacity ?? 1 }
+
+    init(frame: NSRect, image: CGImage) {
+        self.image = image
+        super.init(frame: frame)
+        autoresizingMask = [.width, .height]
+        setAccessibilityHidden(true)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override var isOpaque: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.current?.cgContext.draw(image, in: bounds)
+    }
+
+    func fadeOut() {
+        guard let layer else { removeFromSuperview(); return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        fade.duration = 0.40
+        // The whole window changes luminance, so ease into the fade as well as out.
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in self?.removeFromSuperview() }
+        layer.opacity = 0
+        layer.add(fade, forKey: "appearanceFade")
+        CATransaction.commit()
+    }
+}
+
 // Toss look shared by the Settings window and the menu-bar popover: the
-// website's palette and type. Every color resolves per appearance, so both
-// follow the system's light/dark mode.
+// website's palette and type. Each color resolves in the view's appearance.
 enum SettingsStyle {
     static func rgb(_ hex: Int, alpha: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
@@ -17,12 +144,15 @@ enum SettingsStyle {
     // Toss paper, the light surface of every Toss window, popover and toast (Ashley 2026-10-29:
     // 「白色界面全部换成之前那个黄黄的」, F0EEE6, the card tone of her reference (10-29)).
     static let paper = rgb(0xF0EEE6)
+    static let nearBlack = rgb(0x060606)
     // Raised light: keycaps and switch knobs on paper, and the ink of dark mode. The 10-23 off-white,
     // also the app icon's glyph (Assets/Toss.icon/icon.json); never pure white.
     static let raised = rgb(0xFAF9F5)
-    static let background = dynamic(paper, rgb(0x0D0D0C))
-    static let settingsBackground = dynamic(paper, rgb(0x060606))
+    static let background = dynamic(paper, nearBlack)
     static let ink = dynamic(rgb(0x141413), raised)
+    static let solidControlFill = dynamic(nearBlack, paper)
+    static let solidControlInk = background
+    static let secondaryControlFill = dynamic(paper, rgb(0x0D0D0C))
     static let muted = dynamic(rgb(0x65645F), rgb(0xA3A19A))
     // Hairline one step darker than on the old paper, so it keeps the same contrast (1.2:1).
     static let line = dynamic(rgb(0xDCDAD2), rgb(0x2A2926))
@@ -39,10 +169,18 @@ enum SettingsStyle {
     static let bottom: CGFloat = 28
 
     // Native glass belongs to the controls; the window uses a solid background.
-    static func applyUnifiedWindowStyle(in window: NSWindow, backgroundColor: NSColor = background) {
-        window.backgroundColor = backgroundColor
+    static func applyUnifiedWindowStyle(in window: NSWindow) {
+        window.backgroundColor = background
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
+    }
+
+    static func applyAlertBackground(to alert: NSAlert) {
+        alert.layout()
+        guard let content = alert.window.contentView else { return }
+        let backdrop = TossAlertBackground(frame: content.bounds)
+        backdrop.autoresizingMask = [.width, .height]
+        content.addSubview(backdrop, positioned: .below, relativeTo: nil)
     }
 
     // Source Serif 4 and Hanken Grotesk (SIL OFL) ship in Resources/Fonts.
@@ -78,9 +216,9 @@ enum SettingsStyle {
     static var statusRoom: CGFloat { pick(18, 26, 34) }    // list → status block, and status → divider
     static var footerGap: CGFloat { pick(16, 22, 28) }     // divider → buttons, the same in every state
     static var footerBottom: CGFloat { pick(28, 32, 36) }  // buttons → window edge
-    // Settings window width and row padding, separate from the guide (Ashley 2026-10-30: 「这个太长了，能不能宽一点」).
-    nonisolated(unsafe) static var settingsWidth: CGFloat = 620 // 「620试试看」
-    nonisolated(unsafe) static var settingsRowPad: CGFloat?   // nil = the shared rowPad
+    // Settings window width and row padding, separate from the guide.
+    nonisolated(unsafe) static var settingsWidth: CGFloat = 640
+    nonisolated(unsafe) static var settingsRowPad: CGFloat? = 12 // nil = the shared rowPad
     // Space above the title and between groups; trimmed from 44 / 28 when notes went back under titles.
     nonisolated(unsafe) static var settingsTop: CGFloat = 44
     nonisolated(unsafe) static var settingsSectionGap: CGFloat = 28
@@ -117,6 +255,20 @@ enum SettingsStyle {
         case "Cancel Enabling", "取消打开": return L("Cancel", "取消")
         default: return title
         }
+    }
+}
+
+private final class TossAlertBackground: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        SettingsStyle.background.setFill()
+        dirtyRect.fill()
     }
 }
 
@@ -158,7 +310,7 @@ final class SettingsPill: NSButton {
         borderShape = .capsule
         controlSize = compact ? .small : .regular
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            bezelColor = (kind == .filled ? SettingsStyle.ink : SettingsStyle.background).usingColorSpace(.sRGB)
+            bezelColor = (kind == .filled ? SettingsStyle.solidControlFill : SettingsStyle.secondaryControlFill).usingColorSpace(.sRGB)
         }
         tintProminence = kind == .filled ? .primary : .secondary
         font = textFont
@@ -171,7 +323,7 @@ final class SettingsPill: NSButton {
         // Resolve colors here so AppKit's cached glass label also updates when
         // this window changes appearance without changing the system theme.
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let color = kind == .filled ? SettingsStyle.background : SettingsStyle.ink
+            let color = kind == .filled ? SettingsStyle.solidControlInk : SettingsStyle.ink
             attributedTitle = NSAttributedString(string: title, attributes: [
                 .font: textFont, .foregroundColor: color.usingColorSpace(.sRGB) ?? color
             ])
@@ -205,9 +357,9 @@ final class SettingsPill: NSButton {
         var color = SettingsStyle.ink
         switch kind {
         case .filled:
-            SettingsStyle.ink.setFill()
+            SettingsStyle.solidControlFill.setFill()
             pill.fill()
-            color = SettingsStyle.background
+            color = SettingsStyle.solidControlInk
         case .ghost:
             SettingsStyle.line.setStroke()
             pill.lineWidth = 1
@@ -223,7 +375,7 @@ final class SettingsPill: NSButton {
             attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
             attributes[.underlineColor] = SettingsStyle.line
         }
-        let color = color ?? (kind == .filled ? SettingsStyle.background : kind == .quiet ? SettingsStyle.muted : SettingsStyle.ink)
+        let color = color ?? (kind == .filled ? SettingsStyle.solidControlInk : kind == .quiet ? SettingsStyle.muted : SettingsStyle.ink)
         attributes[.foregroundColor] = color
         let size = (title as NSString).size(withAttributes: attributes)
         (title as NSString).draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
@@ -290,9 +442,16 @@ private final class InkSwitchDrawing: NSView {
         bounds.fill()
         NSGraphicsContext.current?.cgContext.setAlpha(enabled ? 1 : 0.5)
         let track = NSRect(x: (bounds.width - 34) / 2, y: (bounds.height - 20) / 2, width: 34, height: 20)
-        (isOn ? (pendingApproval ? SettingsStyle.muted : SettingsStyle.ink) : SettingsStyle.line).setFill()
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.26)
+        shadow.shadowOffset = NSSize(width: 0, height: -2)
+        shadow.shadowBlurRadius = 3
+        shadow.set()
+        (isOn ? (pendingApproval ? SettingsStyle.muted : SettingsStyle.solidControlFill) : SettingsStyle.line).setFill()
         NSBezierPath(roundedRect: track, xRadius: 10, yRadius: 10).fill()
-        (isOn ? SettingsStyle.background : SettingsStyle.knobOff).setFill()
+        NSGraphicsContext.restoreGraphicsState()
+        (isOn ? SettingsStyle.solidControlInk : SettingsStyle.knobOff).setFill()
         NSBezierPath(ovalIn: NSRect(x: track.minX + (isOn ? 16 : 2), y: track.minY + 2, width: 16, height: 16)).fill()
     }
 }
@@ -305,7 +464,7 @@ private struct NativeSettingsSwitch: View {
             Toggle(model.label, isOn: Binding(get: { model.isOn }, set: { model.setFromUser($0) }))
                 .toggleStyle(.switch)
                 .labelsHidden()
-                .tint(colorScheme == .dark ? .white : .black)
+                .tint(Color(nsColor: colorScheme == .dark ? SettingsStyle.paper : SettingsStyle.nearBlack))
                 .fixedSize()
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { nativeSize = $0 }
                 .scaleEffect(x: 34 / max(1, nativeSize.width), y: 20 / max(1, nativeSize.height))
@@ -317,7 +476,8 @@ private struct NativeSettingsSwitch: View {
                 .accessibilityHidden(true)
         }
         .frame(width: 34, height: 20)
-        .disabled(!model.isEnabled)
+        // The binding rejects repeat changes immediately. Let the native switch finish its motion.
+        .disabled(!model.isEnabled && !model.interacting)
         .accessibilityLabel(model.label)
         .padding(12)
     }
@@ -382,14 +542,7 @@ final class SettingsSwitch: NSControl {
         }
     }
     override var isEnabled: Bool {
-        didSet {
-            model.isEnabled = isEnabled
-            if !isEnabled {
-                releaseTimer?.invalidate()
-                releaseTimer = nil
-                model.cancelInteraction()
-            }
-        }
+        didSet { model.isEnabled = isEnabled }
     }
 
     override init(frame frameRect: NSRect) {

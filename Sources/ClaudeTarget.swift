@@ -253,12 +253,25 @@ final class ClaudeTarget {
     // AXManualAccessibility. Requested once per Claude process; it changes no
     // window, draft or preference. locate() still requires the real semantics.
     func prepareAccessibility() async throws {
+        try await prepareAccessibility(refreshing: nil)
+    }
+
+    func refreshAccessibility(for pid: pid_t) async throws {
+        try await prepareAccessibility(refreshing: pid)
+    }
+
+    private func prepareAccessibility(refreshing pid: pid_t?) async throws {
+        try Task.checkCancellation()
         guard AXIsProcessTrusted() else { throw TargetFailure.denied }
         guard let app = runningApplication() else {
             accessibilityPreparationSummary = "method=AXManualAccessibility; phase=app-unavailable"
             throw TargetFailure.appUnavailable
         }
-        if preparedPID == app.processIdentifier, preparedLaunchDate == app.launchDate { return }
+        if let pid {
+            guard pid == app.processIdentifier else { throw TargetFailure.targetChanged }
+        } else if preparedPID == app.processIdentifier, preparedLaunchDate == app.launchDate {
+            return
+        }
         guard !preparing else { throw TargetFailure.accessibilityPreparationBusy }
         preparing = true
         defer { preparing = false }
@@ -280,7 +293,14 @@ final class ClaudeTarget {
         accessibilityPreparationSummary = "method=AXManualAccessibility; set=0; phase=ready"
     }
 
-    func locate() throws -> ClaudeLease {
+    // nil is reserved for a native window whose web accessibility tree has
+    // disappeared. A published page without a matching composer still fails.
+    func recognizedComposer() throws -> AXUIElement? {
+        do { return try locate(readDraft: false).composerElement }
+        catch TargetFailure.claudeRendererUnavailable { return nil }
+    }
+
+    func locate(readDraft: Bool = true) throws -> ClaudeLease {
         acceptedDraftText = nil
         diagnosticSummary = "target=claude; stage=locate"
         guard AXIsProcessTrusted() else { throw TargetFailure.denied }
@@ -307,6 +327,7 @@ final class ClaudeTarget {
             } else { self.lastPasted = nil } // Claude restarted or another window.
         }
         let inspection = try inspect(window, appAX: appAX, focusedInFront: foreground.processIdentifier == app.processIdentifier,
+                                     requireEmptySelection: readDraft, readDraft: readDraft,
                                      rememberedComposer: remembered)
         return ClaudeLease(pid: app.processIdentifier, initialSnapshot: inspection.snapshot, application: app,
                            window: window, webArea: inspection.webArea, composer: inspection.composer,
@@ -488,7 +509,7 @@ final class ClaudeTarget {
     }
 
     private func inspect(_ window: AXUIElement, appAX: AXUIElement, focusedInFront: Bool,
-                         requireEmptySelection: Bool = true, expectedComposer: AXUIElement? = nil,
+                         requireEmptySelection: Bool = true, readDraft: Bool = true, expectedComposer: AXUIElement? = nil,
                          rememberedComposer: AXUIElement? = nil, geometryFilename: String? = nil) throws -> Inspection {
         lastComposerCount = nil
         let previous = inspectionDeadline
@@ -524,6 +545,9 @@ final class ClaudeTarget {
                 }
             }
         }
+        if !readDraft, !nodes.contains(where: { $0.role == "AXWebArea" }) {
+            throw TargetFailure.claudeRendererUnavailable
+        }
         diagnosticSummary += "; composers=\(composers.count)"
         lastComposerCount = composers.count
         let composerIndex: Int
@@ -544,7 +568,13 @@ final class ClaudeTarget {
                                                focusedInFront: focusedInFront, remembered: rememberedComposer)
         } else { throw TargetFailure.composerUnavailable }
         let composer = nodes[composerIndex].element
-        guard let text = string(composer, "AXValue") else { throw TargetFailure.treeUnavailable }
+        let text: String
+        if readDraft {
+            guard let value = string(composer, "AXValue") else { throw TargetFailure.treeUnavailable }
+            text = value
+        } else {
+            text = ""
+        }
         if requireEmptySelection {
             guard let selection = range(composer, "AXSelectedTextRange") else { throw TargetFailure.selectionUnavailable }
             guard selection.length == 0 else { throw TargetFailure.selectedText }

@@ -535,7 +535,7 @@ struct InspectionAttributeCache {
 enum TargetFailure: LocalizedError, Equatable {
     case denied, appUnavailable, windowsAmbiguous, windowUnavailable
     case treeUnavailable, composerUnavailable, conversationUnavailable
-    case webAreaUnavailable, threadListUnavailable, currentThreadUnavailable
+    case webAreaUnavailable, claudeRendererUnavailable, threadListUnavailable, currentThreadUnavailable
     case currentThreadsAmbiguous, conversationConflict, conversationChanged
     case accessibilityPreparationFailed, accessibilityPreparationChanged, accessibilityPreparationBusy
     case targetChanged, draftChanged, selectionUnavailable, selectedText
@@ -549,7 +549,8 @@ enum TargetFailure: LocalizedError, Equatable {
         case .appUnavailable: return L("ChatGPT / Codex or Claude isn't running.", "ChatGPT / Codex 或 Claude 没在运行。")
         case .windowsAmbiguous: return L("Several windows. Bring the one you want forward.", "有好几个窗口，把要贴的切到前面。")
         case .windowUnavailable: return L("The chat window is hidden or minimized.", "聊天窗口被隐藏或最小化了。")
-        case .treeUnavailable: return L("Can't read the chat yet. Try again shortly.", "还读不到聊天窗口，等一下再试。")
+        case .treeUnavailable, .claudeRendererUnavailable:
+            return L("Can't read the chat yet. Try again shortly.", "还读不到聊天窗口，等一下再试。")
         case .composerUnavailable: return L("No message box. Open a chat and try again.", "找不到输入框，打开一个聊天再试。")
         case .conversationUnavailable: return L("Unsure which chat. Stopped to avoid a mistake.", "确认不了是哪个聊天，已停止。")
         case .webAreaUnavailable: return L("No message box. Open a chat and try again.", "找不到输入框，打开一个聊天再试。")
@@ -814,7 +815,14 @@ final class StrictTarget {
         let snapshot: ComposerFocusRecovery.Snapshot<AXIdentityKey>
     }
 
-    private func focusRecoveryCandidate(shouldContinue: (pid_t) -> Bool) throws -> FocusRecoveryCandidate {
+    // Find the unique, named editor in the visible window without sidebar proof.
+    func recognizedComposer(shouldContinue: (pid_t) -> Bool) throws -> AXUIElement {
+        let candidate = try focusRecoveryCandidate(shouldContinue: shouldContinue, identifyConversation: false)
+        return candidate.inspection.composer
+    }
+
+    private func focusRecoveryCandidate(shouldContinue: (pid_t) -> Bool,
+                                        identifyConversation: Bool = true) throws -> FocusRecoveryCandidate {
         guard AXIsProcessTrusted() else { throw TargetFailure.denied }
         let apps = NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID)
             .filter { !$0.isTerminated }
@@ -826,7 +834,7 @@ final class StrictTarget {
         let windows = try windowCandidates(app: app, appAX: appAX)
         guard let window = element(appAX, "AXFocusedWindow"),
               windows.contains(where: { CFEqual($0, window) }) else { throw TargetFailure.windowUnavailable }
-        let inspected = try inspectComposer(window, allowMissingIdentity: true)
+        let inspected = try inspectComposer(window, allowMissingIdentity: true, identifyConversation: identifyConversation)
         let snapshot = ComposerFocusRecovery.Snapshot(pid: app.processIdentifier,
             window: AXIdentityKey(element: window), webArea: AXIdentityKey(element: inspected.webArea),
             composer: AXIdentityKey(element: inspected.composer),
@@ -1184,7 +1192,8 @@ final class StrictTarget {
 
     private func inspectComposer(_ window: AXUIElement, geometryFilename: String? = nil,
                                 requireEmptySelection: Bool = true,
-                                allowMissingIdentity: Bool = false) throws -> ComposerInspection {
+                                allowMissingIdentity: Bool = false,
+                                identifyConversation: Bool = true) throws -> ComposerInspection {
         let previousDeadline = inspectionDeadline
         inspectionDeadline = ProcessInfo.processInfo.systemUptime + 3.0
         defer { inspectionDeadline = previousDeadline }
@@ -1219,17 +1228,11 @@ final class StrictTarget {
         }
         try checkInspectionBudget()
         // A stray "Message" field never competes with an ordinary composer.
-        if composers.isEmpty { composers = dotComposers }
+        // The generic Dot label still needs its existing conversation proof.
+        if composers.isEmpty, identifyConversation { composers = dotComposers }
         diagnosticSummary += "; composers=\(composers.count)"
         guard composers.count == 1, let index = composers.first else { throw TargetFailure.composerUnavailable }
         let composer = nodes[index].element
-        guard let raw = string(composer, "AXValue") else { throw TargetFailure.treeUnavailable }
-        let text = DraftSnapshot.userText(raw, placeholders: [string(composer, "AXDescription"),
-                                                              string(composer, "AXPlaceholderValue")])
-        if requireEmptySelection {
-            guard let selection = range(composer, "AXSelectedTextRange") else { throw TargetFailure.selectionUnavailable }
-            guard selection.length == 0 else { throw TargetFailure.selectedText }
-        }
         var ancestor = nodes[index].parent
         var webAreaIndex: Int?
         while let current = ancestor {
@@ -1248,6 +1251,21 @@ final class StrictTarget {
                 guard values["AXHidden"] as? Bool != true else { throw TargetFailure.composerUnavailable }
                 ancestor = nodes[current].parent
             }
+        }
+        if !identifyConversation {
+            guard nodes[index].role == "AXTextArea",
+                  string(composer, "AXSubrole") != "AXSecureTextField",
+                  bool(composer, "AXContainsProtectedContent") != true,
+                  bool(composer, "AXProtectedContent") != true else { throw TargetFailure.focusFailed }
+            return ComposerInspection(composer: composer, webArea: webArea, conversation: nil,
+                draft: DraftSnapshot(text: "", attachmentMarkers: [:]), geometry: nil)
+        }
+        guard let raw = string(composer, "AXValue") else { throw TargetFailure.treeUnavailable }
+        let text = DraftSnapshot.userText(raw, placeholders: [string(composer, "AXDescription"),
+                                                              string(composer, "AXPlaceholderValue")])
+        if requireEmptySelection {
+            guard let selection = range(composer, "AXSelectedTextRange") else { throw TargetFailure.selectionUnavailable }
+            guard selection.length == 0 else { throw TargetFailure.selectedText }
         }
         let labelValues = try inspectionAttributes(index, nodes: nodes,
             names: ["AXDescription", "AXTitle", "AXHelp", "AXPlaceholderValue"], cache: &attributes)

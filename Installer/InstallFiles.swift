@@ -9,18 +9,18 @@ struct InstallFailure: LocalizedError {
 enum InstallFiles {
     static func verify(_ app: URL, identifier: String, hash: String) throws {
         guard Bundle(url: app)?.bundleIdentifier == identifier else {
-            throw InstallFailure(message: "这个文件不是安装包内的 Toss。 / This is not the bundled Toss app.")
+            throw InstallFailure(message: InstallerCopy.text("This is not the bundled Toss app.", "这个文件不是安装包内的 Toss。"))
         }
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
               SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode), nil) == errSecSuccess else {
-            throw InstallFailure(message: "Toss 安装包验证失败，请重新下载。 / The app signature could not be verified.")
+            throw InstallFailure(message: InstallerCopy.text("The Toss app signature could not be verified.", "Toss 安装包验证失败，请重新下载。"))
         }
         var information: CFDictionary?
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
               let digest = (information as? [String: Any])?[kSecCodeInfoUnique as String] as? Data,
               digest.map({ String(format: "%02x", $0) }).joined() == hash else {
-            throw InstallFailure(message: "Toss 与这个安装器的版本不一致。 / This app does not match the installer.")
+            throw InstallFailure(message: InstallerCopy.text("Toss does not match this installer.", "Toss 与这个安装器的版本不一致。"))
         }
     }
 

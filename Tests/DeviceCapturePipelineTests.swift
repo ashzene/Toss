@@ -72,8 +72,12 @@ struct DeviceCapturePipelineTests {
             var queue = DeviceCapturePipeline()
             let first = queue.admit(.options, at: 10, deviceClass: firstKind)!
             check(!first.queued, "single press keeps old targeting path")
+            check(queue.transferNoticePress(deliveryActive: false, manualDeliveryPaused: false) == first,
+                  "accepted press shows transfer before a worker assigns an ID")
             check(queue.startAvailable().map { $0.press } == [first], "one worker begins")
             check(queue.takeForTargeting() == first, "targeting starts before capture completed")
+            check(queue.transferNoticePress(deliveryActive: true, manualDeliveryPaused: false) == first,
+                  "active delivery keeps ownership of the transfer notice")
             for i in 1...3 { check(queue.admit(.options, at: 10 + Double(i), deviceClass: firstKind) != nil, "same device has three waiters") }
             check(queue.admit(.options, at: 14, deviceClass: firstKind) == nil, "fifth same-device press is busy")
             let second = queue.admit(.shifts, at: 14, deviceClass: other)!
@@ -84,6 +88,8 @@ struct DeviceCapturePipelineTests {
             check(queue.completed(second.id, slot: other), "other device completes independently")
             check(queue.completed(first.id, slot: firstKind), "first completes")
             check(!queue.ready.contains(first), "reserved frame not delivered twice")
+            check(queue.transferNoticePress(deliveryActive: false, manualDeliveryPaused: true) == nil,
+                  "manual paste pause does not show a queued or completed transfer as active")
             check(queue.startAvailable().first?.press.deviceClass == firstKind, "next transfer overlaps first paste")
             queue.deliveryFinished()
             check(queue.takeForTargeting() == second, "other completed image retains identity")

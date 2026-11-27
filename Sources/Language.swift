@@ -50,6 +50,11 @@ enum AppLanguage: String, CaseIterable {
         resolve(choice: choice, preferred: preferred) == .chinese
     }
 
+    static var systemLanguages: [String] {
+        UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["AppleLanguages"] as? [String]
+            ?? Locale.preferredLanguages
+    }
+
     // Set by the render harness so every screen can be drawn in both languages.
     nonisolated(unsafe) static var override: Bool?
     // Holds the active language while the saved preference is being cleared.
@@ -59,7 +64,7 @@ enum AppLanguage: String, CaseIterable {
         if let forced { return forced }
         if let override { return override ? .chinese : .english }
         guard Bundle.main.bundleIdentifier == appBundleIdentifier else { return .english }
-        return resolve(choice: choice, preferred: Locale.preferredLanguages)
+        return resolve(choice: choice, preferred: systemLanguages)
     }
 
     static var isChinese: Bool { current == .chinese }

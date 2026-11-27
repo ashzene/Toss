@@ -159,6 +159,11 @@ struct TossStatusPresentation {
 // translucent material, so the desktop never shows through.
 @MainActor
 private final class TossStatusBackground: NSView {
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -170,6 +175,11 @@ private final class TossStatusBackground: NSView {
 @MainActor
 private final class TossStatusRoot: NSView {
     private var backdrop: NSView?
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -390,6 +400,7 @@ final class TossStatusController: NSObject, NSPopoverDelegate {
     private let panel = TossStatusPanel()
     private let popover = NSPopover()
     private var fallbackWindow: NSPanel?
+    private var systemAppearanceObservation: NSKeyValueObservation?
     private var localMonitor: Any?
     private var globalMonitor: Any?
     private var observers: [NSObjectProtocol] = []
@@ -429,7 +440,22 @@ final class TossStatusController: NSObject, NSPopoverDelegate {
         panel.onSettings = { [weak self] in self?.closePanel(); settings() }
         panel.onDiagnostics = { [weak self] in self?.closePanel(); diagnostics() }
         panel.onExportLogs = exportLogs
+        applyAppearance(AppAppearance.choice)
+        systemAppearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async {
+                guard AppAppearance.choice == .system else { return }
+                self?.applyAppearance(.system)
+            }
+        }
     }
+
+    func applyAppearance(_ choice: AppAppearance) {
+        let appearance = choice.appearance
+        // Resolve the popover explicitly so Follow System agrees with Settings.
+        popover.appearance = appearance ?? NSApp.effectiveAppearance
+        fallbackWindow?.appearance = appearance
+    }
+
     func setExportingLogs(_ exporting: Bool) { panel.exportingLogs = exporting }
     func nudge() { icon.nudge() }
     // Can the icon be seen: off-screen or not drawn means hidden (macOS 26 Menu Bar setting off);
@@ -476,6 +502,7 @@ final class TossStatusController: NSObject, NSPopoverDelegate {
     func showPanel() {
         if openSetupIfNeeded() { closePanel(); return }
         guard !isShown, let button = item.button, let anchorWindow = button.window else { return }
+        applyAppearance(AppAppearance.choice)
         refreshPanel()
         let anchor = anchorWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let screen = anchorWindow.screen ?? NSScreen.main
@@ -490,25 +517,38 @@ final class TossStatusController: NSObject, NSPopoverDelegate {
             popover.contentViewController?.view.window?.makeKey()
         } else {
             popover.contentViewController = nil
-            let window = fallbackWindow ?? TossStatusWindow(contentRect: .zero, styleMask: [.borderless],
-                                                               backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.level = .popUpMenu
-            window.hasShadow = true
-            window.isOpaque = false
-            window.backgroundColor = .clear
+            let window = fallbackPanel()
             window.contentViewController = panel
             window.setContentSize(panel.preferredContentSize)
             if let frame = screen?.visibleFrame {
                 window.setFrameTopLeftPoint(NSPoint(x: frame.maxX - window.frame.width - 12,
                                                     y: frame.maxY - 8))
             }
-            fallbackWindow = window
             window.makeKeyAndOrderFront(nil)
         }
         NSApp.activate(ignoringOtherApps: true)
         startDismissalMonitoring()
     }
+
+    private func fallbackPanel() -> NSPanel {
+        if let fallbackWindow { return fallbackWindow }
+        let window = TossStatusWindow(contentRect: .zero, styleMask: [.borderless],
+                                      backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.level = .popUpMenu
+        window.hasShadow = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.appearance = AppAppearance.choice.appearance
+        fallbackWindow = window
+        return window
+    }
+
+    #if TOSS_RENDER
+    var renderPopover: NSPopover { popover }
+    func renderFallbackWindow() -> NSPanel { fallbackPanel() }
+    #endif
+
     func closePanel() {
         stopDismissalMonitoring()
         popover.performClose(nil)
