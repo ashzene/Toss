@@ -1,5 +1,22 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
+
+private enum PhysicalTextKey {
+    // ANSI/ISO/JIS printing positions and deletion. Never read the event's characters.
+    static func contains(_ code: CGKeyCode) -> Bool {
+        switch Int(code) {
+        case kVK_ANSI_A...kVK_ANSI_P, kVK_ANSI_L...kVK_ANSI_Period,
+             kVK_Space, kVK_ANSI_Grave, kVK_Delete, kVK_ForwardDelete,
+             kVK_ANSI_KeypadDecimal, kVK_ANSI_KeypadMultiply, kVK_ANSI_KeypadPlus,
+             kVK_ANSI_KeypadDivide, kVK_ANSI_KeypadMinus, kVK_ANSI_KeypadEquals,
+             kVK_ANSI_Keypad0...kVK_ANSI_Keypad7, kVK_ANSI_Keypad8...kVK_ANSI_Keypad9,
+             kVK_JIS_Yen, kVK_JIS_Underscore, kVK_JIS_KeypadComma:
+            return true
+        default: return false
+        }
+    }
+}
 
 // Platform code is built, but is not executed by the development agent.
 // The user explicitly enables this independent app's event monitor.
@@ -17,8 +34,8 @@ final class KeyMonitor {
     private var generation: UInt64 = 0
     var onChange: ((ModifierSnapshot, Double) -> Void)?
     var onLoss: (() -> Void)?
-    static let eventTag: Int64 = 0x4950414453484F54
-    static let modifierCodes: Set<CGKeyCode> = [54,55,56,57,58,59,60,61,62,63]
+    nonisolated static let eventTag: Int64 = 0x4950414453484F54
+    nonisolated static let modifierCodes: Set<CGKeyCode> = [54,55,56,57,58,59,60,61,62,63]
     // Latest snapshot delivered by a running tap; nil while stopped.
     private static var tracked: ModifierSnapshot?
 
@@ -27,11 +44,15 @@ final class KeyMonitor {
 
     static func modifiers() -> ModifierSnapshot { tracked ?? hidSnapshot() }
 
+    var lastPhysicalKeyTime: TimeInterval? { tapThread?.lastPhysicalKeyTime }
+
     nonisolated static func hidSnapshot() -> ModifierSnapshot {
         let flags = CGEventSource.flagsState(.hidSystemState)
-        let ordinary = (0..<128).contains { value in
-            let code = CGKeyCode(value)
-            return !modifierCodes.contains(code) && CGEventSource.keyState(.hidSystemState, key: code)
+        var ordinary = false
+        var nonText = false
+        for code in CGKeyCode(0)..<128 where !modifierCodes.contains(code) && CGEventSource.keyState(.hidSystemState, key: code) {
+            ordinary = true
+            if !PhysicalTextKey.contains(code) { nonText = true; break }
         }
         return ModifierSnapshot(
             leftOption: CGEventSource.keyState(.hidSystemState, key: 58),
@@ -41,7 +62,7 @@ final class KeyMonitor {
             control: flags.contains(.maskControl),
             command: flags.contains(.maskCommand),
             function: flags.contains(.maskSecondaryFn),
-            ordinaryKey: ordinary)
+            ordinaryKey: ordinary, onlyTextKeysDown: ordinary && !nonText)
     }
 
     func start() throws {
@@ -83,6 +104,11 @@ final class KeyMonitor {
 // is touched only from that thread (the callback and setup before the run loop).
 final class KeyTapThread: Thread, @unchecked Sendable {
     private var ordinaryKeys: Set<CGKeyCode>
+    // The main thread may be in a synchronous AX call while the tap receives a whole key press.
+    // Publish just its time so the final paste preflight can still observe it.
+    private let activityLock = NSLock()
+    private var keyTime: TimeInterval?
+    var lastPhysicalKeyTime: TimeInterval? { activityLock.withLock { keyTime } }
     private let deliver: (ModifierSnapshot, Double) -> Void
     private let lost: () -> Void
     private var port: CFMachPort?
@@ -151,9 +177,13 @@ final class KeyTapThread: Thread, @unchecked Sendable {
         if type == .tapDisabledByUserInput { lost(); return }
         guard event.getIntegerValueField(.eventSourceUserData) != KeyMonitor.eventTag else { return }
         let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+        let timestamp = Double(event.timestamp) / 1_000_000_000
         if !KeyMonitor.modifierCodes.contains(code) {
             if type == .keyDown { ordinaryKeys.insert(code) }
             if type == .keyUp { ordinaryKeys.remove(code) }
+            if type == .keyDown || type == .keyUp {
+                activityLock.withLock { keyTime = timestamp }
+            }
         }
         // IOLLEvent.h device-specific masks distinguish left/right
         // Option (0x20/0x40) and Shift (0x02/0x04); the aggregate
@@ -167,8 +197,9 @@ final class KeyTapThread: Thread, @unchecked Sendable {
             control: event.flags.contains(.maskControl),
             command: event.flags.contains(.maskCommand),
             function: event.flags.contains(.maskSecondaryFn),
-            ordinaryKey: !ordinaryKeys.isEmpty)
-        deliver(snapshot, Double(event.timestamp) / 1_000_000_000)
+            ordinaryKey: !ordinaryKeys.isEmpty,
+            onlyTextKeysDown: !ordinaryKeys.isEmpty && ordinaryKeys.allSatisfy(PhysicalTextKey.contains))
+        deliver(snapshot, timestamp)
     }
 }
 
@@ -287,8 +318,24 @@ final class ClipboardTransaction {
 }
 
 enum PasteInputPolicy {
-    static func canPost(tracked: ModifierSnapshot, live: ModifierSnapshot) -> Bool {
-        tracked.optionChord.allReleased && live.optionChord.allReleased
+    enum Opportunity { case waiting, releasedKeys, continuedTyping }
+
+    static func opportunity(readyAt: TimeInterval, lastEdit: TimeInterval?, now: TimeInterval) -> Opportunity {
+        guard let lastEdit else { return .releasedKeys }
+        if now >= readyAt + 4 { return .continuedTyping }
+        return now >= lastEdit + 0.4 ? .releasedKeys : .waiting
+    }
+
+    static func canPost(tracked: ModifierSnapshot, live: ModifierSnapshot,
+                        opportunity: Opportunity = .releasedKeys, selectingWithMouse: Bool = false) -> Bool {
+        guard opportunity != .waiting, !selectingWithMouse else { return false }
+        func permits(_ keys: ModifierSnapshot) -> Bool {
+            if keys.allReleased { return true }
+            return opportunity == .continuedTyping && keys.ordinaryKey && keys.onlyTextKeysDown &&
+                !keys.command && !keys.control && !keys.function && !keys.leftOption && !keys.rightOption &&
+                !(keys.leftShift && keys.rightShift)
+        }
+        return permits(tracked) && permits(live)
     }
 }
 
@@ -296,19 +343,57 @@ enum PasteInputPolicy {
 final class AppendInteractionWatch {
     private var globalMonitor: Any?
     private var localMonitor: Any?
+    private var deactivationObserver: NSObjectProtocol?
+    private var deactivatedPIDs: Set<pid_t> = []
     private(set) var intervened = false
-    // Which apps the input went to (the window's owner for clicks and scrolls, the front app for
-    // keys). A click in Safari does not change the Codex chat; only input in the chat app does.
+    private var sawNonEditingInput = false
+    private(set) var startedAt: TimeInterval = 0
+    private(set) var lastEditorEventAt: TimeInterval?
+    var containsEditorPoint: ((CGPoint) -> Bool)?
+    // Keep the receiving processes for the lifetime of this watch.
     private(set) var interventionPIDs: Set<pid_t> = []
     // The first input seen (kind and ms after the watch started), for diagnostics only.
     private(set) var note = "none"
     var isObserving: Bool { globalMonitor != nil && localMonitor != nil }
+
+    // The caller still verifies the exact focused editor immediately before paste.
+    func allowsPaste(to pid: pid_t) -> Bool {
+        isObserving && pid > 0 && !sawNonEditingInput && !deactivatedPIDs.contains(pid) &&
+            interventionPIDs.allSatisfy { $0 == pid }
+    }
+
+    // Commands that edit/move the insertion point can finish before the paste.
+    // Only positively identified printing keys can overlap its final targeted keystroke.
+    private static func isTextEditingKey(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown else { return false }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad])
+        if PhysicalTextKey.contains(event.keyCode), flags.subtracting([.shift, .option]).isEmpty { return true }
+        switch Int(event.keyCode) {
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            return flags == .shift
+        case kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow:
+            let movement = flags.subtracting([.shift, .function])
+            return movement.isEmpty || movement == .option || movement == .command
+        case kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown:
+            return flags.subtracting([.shift, .function]).isEmpty
+        case kVK_ANSI_A, kVK_ANSI_C, kVK_ANSI_X, kVK_ANSI_V, kVK_Delete:
+            return flags == .command
+        case kVK_ANSI_Z:
+            return flags == .command || flags == [.command, .shift]
+        default: return false
+        }
+    }
+
     private static func kind(_ event: NSEvent) -> String {
         switch event.type {
         case .keyDown: return "key"
         case .scrollWheel: return "scroll"
         default: return "click"
         }
+    }
+
+    nonisolated static func isVerticalScroll(dx: CGFloat, dy: CGFloat, modifiers: NSEvent.ModifierFlags) -> Bool {
+        dy != 0 && dx == 0 && modifiers.intersection([.command, .control, .shift]).isEmpty
     }
     private var generation: UInt64 = 0
 
@@ -318,35 +403,74 @@ final class AppendInteractionWatch {
     func start() {
         stop()
         intervened = false
+        sawNonEditingInput = false
+        lastEditorEventAt = nil
         interventionPIDs = []
+        deactivatedPIDs = []
         note = "none"
         let token = generation
-        let startedAt = ProcessInfo.processInfo.systemUptime
+        startedAt = ProcessInfo.processInfo.systemUptime
+        let start = startedAt
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown,
             .otherMouseDown, .scrollWheel, .keyDown]
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
-            guard let self, self.generation == token, event.timestamp >= startedAt else { return }
-            guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) != KeyMonitor.eventTag else { return }
-            if !self.intervened {
-                self.note = String(format: "%@ at %.0f ms", Self.kind(event), (ProcessInfo.processInfo.systemUptime - startedAt) * 1000)
+        // Remember leaving the destination even if a queued key callback arrives after returning.
+        deactivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            MainActor.assumeIsolated {
+                guard let self, self.generation == token else { return }
+                self.deactivatedPIDs.insert(app.processIdentifier)
             }
-            self.intervened = true
-            if let pid = Self.ownerPID(event) { self.interventionPIDs.insert(pid) }
+        }
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.record(event, local: false, token: token, startedAt: start)
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            guard let self, self.generation == token, event.timestamp >= startedAt else { return event }
-            guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) != KeyMonitor.eventTag else { return event }
-            if !self.intervened {
-                self.note = String(format: "%@ at %.0f ms", Self.kind(event), (ProcessInfo.processInfo.systemUptime - startedAt) * 1000)
-            }
-            self.intervened = true
-            self.interventionPIDs.insert(ProcessInfo.processInfo.processIdentifier)
+            self?.record(event, local: true, token: token, startedAt: start)
             return event
         }
     }
 
-    // Owner of the window a click or scroll hit; the front app for a key. Only the pid is kept.
-    private static func ownerPID(_ event: NSEvent) -> pid_t? {
+    private func record(_ event: NSEvent, local: Bool, token: UInt64, startedAt: TimeInterval) {
+        guard generation == token, event.timestamp >= startedAt,
+              event.cgEvent?.getIntegerValueField(.eventSourceUserData) != KeyMonitor.eventTag else { return }
+        if !intervened {
+            note = String(format: "%@ at %.0f ms", Self.kind(event), (ProcessInfo.processInfo.systemUptime - startedAt) * 1000)
+        }
+        intervened = true
+        let editingKey = Self.isTextEditingKey(event)
+        let pid = local ? ProcessInfo.processInfo.processIdentifier : Self.ownerPID(event, editingKey: editingKey)
+        if let pid { interventionPIDs.insert(pid) }
+        // Scrolling the message history keeps keyboard focus in the composer.
+        // The receiving app and the original chat are still checked before pasting.
+        if pid != nil, event.type == .scrollWheel,
+           Self.isVerticalScroll(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, modifiers: event.modifierFlags) {
+            return
+        }
+        let pointerEdit = (event.type == .leftMouseDown || event.type == .scrollWheel) &&
+            event.cgEvent.map { containsEditorPoint?($0.location) == true } == true
+        if pid != nil && (editingKey || pointerEdit) {
+            lastEditorEventAt = max(lastEditorEventAt ?? 0, event.timestamp)
+        } else {
+            sawNonEditingInput = true
+        }
+    }
+
+    // A global monitor can receive a copy addressed to a different process while
+    // the foreground chat actually receives the text. The final AX check verifies its editor.
+    nonisolated static func monitoredOwner(isGlobalEditingKey: Bool, reported: pid_t?, foreground: pid_t?) -> pid_t? {
+        isGlobalEditingKey ? foreground : reported
+    }
+
+    private static func ownerPID(_ event: NSEvent, editingKey: Bool) -> pid_t? {
+        if event.type == .keyDown {
+            let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let target = event.cgEvent?.getIntegerValueField(.eventTargetUnixProcessID) ?? 0
+            let reported = target > 0 ? pid_t(exactly: target) : nil
+            return monitoredOwner(isGlobalEditingKey: editingKey, reported: reported ?? foreground,
+                                  foreground: foreground)
+        }
         if event.type != .keyDown, event.windowNumber > 0,
            let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(event.windowNumber)) as? [[String: Any]],
            let pid = info.first?[kCGWindowOwnerPID as String] as? pid_t {
@@ -357,21 +481,27 @@ final class AppendInteractionWatch {
 
     func stop() {
         generation &+= 1
+        if let deactivationObserver { NSWorkspace.shared.notificationCenter.removeObserver(deactivationObserver) }
+        deactivationObserver = nil
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
         globalMonitor = nil
         localMonitor = nil
     }
+
+    deinit {
+        if let deactivationObserver { NSWorkspace.shared.notificationCenter.removeObserver(deactivationObserver) }
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+    }
 }
 
 @MainActor
 enum PasteKeystroke {
-    static func postOnce(to pid: pid_t) throws {
+    static func postOnce(to pid: pid_t,
+                         opportunity: () -> PasteInputPolicy.Opportunity = { .releasedKeys }) throws {
         guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else { throw TossError.accessibilityPermission }
         // AX work can block main-queue delivery of the tap's tracked snapshot.
-        guard PasteInputPolicy.canPost(tracked: KeyMonitor.modifiers(), live: KeyMonitor.hidSnapshot()) else {
-            throw TossError.keysStillPressed
-        }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { throw TossError.foregroundChanged }
         guard let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
@@ -382,6 +512,10 @@ enum PasteKeystroke {
             event.flags = .maskCommand
             event.setIntegerValueField(.eventSourceUserData, value: KeyMonitor.eventTag)
         }
+        guard PasteInputPolicy.canPost(tracked: KeyMonitor.modifiers(), live: KeyMonitor.hidSnapshot(),
+                                      opportunity: opportunity(),
+                                      selectingWithMouse: CGEventSource.buttonState(.hidSystemState, button: .left))
+        else { throw TossError.keysStillPressed }
         // Exactly Command-V down/up, scoped to this process. No Enter, Tab,
         // Command-A, typing, mouse click, submit or retry exists in this path.
         down.postToPid(pid)

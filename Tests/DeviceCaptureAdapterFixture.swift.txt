@@ -1,15 +1,151 @@
 import Foundation
+import ApplicationServices
+import AppKit
+import Carbon.HIToolbox
+
+// PhysicalTextKey
+// PasteInputPolicy
+enum KeyMonitor { static let eventTag: Int64 = 0x4950414453484F54 }
 
 func L(_ en: String, _ zh: String) -> String { en }
-enum TargetKind: String { case chatGPT, claude; var displayName: String { rawValue } }
-protocol ChatLease { var name: String { get }; func sameDestination(as other: any ChatLease) -> Bool }
-extension ChatLease { func sameDestination(as other: any ChatLease) -> Bool { name == other.name } }
-struct Lease: ChatLease { let name: String }
+enum TargetKind: String {
+    case chatGPT, claude
+    var displayName: String { rawValue }
+    var bundleID: String { self == .chatGPT ? "com.openai.codex" : "com.anthropic.claudefordesktop" }
+    var pid: pid_t { self == .chatGPT ? 42 : 43 }
+}
+final class FixtureEditor {
+    var frame: CGRect? = CGRect(x: 20, y: 200, width: 500, height: 44)
+    private var currentSelection: NSRange? = NSRange(location: 0, length: 0)
+    private var pendingSelection: (range: NSRange, visibleAt: TimeInterval)?
+    var selection: NSRange? {
+        get {
+            if let pendingSelection, ProcessInfo.processInfo.systemUptime >= pendingSelection.visibleAt {
+                currentSelection = pendingSelection.range
+                self.pendingSelection = nil
+            }
+            return currentSelection
+        }
+        set {
+            pendingSelection = nil
+            currentSelection = newValue
+        }
+    }
+    var readbackDelay: TimeInterval = 0
+    var acceptsRangeWrite = true
+    var reflectsRangeWrite = true
+    var rangeWrites = 0
+    func setRangeFromAX(_ range: NSRange) {
+        rangeWrites += 1
+        guard reflectsRangeWrite else { return }
+        pendingSelection = (range, ProcessInfo.processInfo.systemUptime + readbackDelay)
+    }
+}
+enum AttachmentSighting {
+    static func composerFrame(_ editor: FixtureEditor) -> CGRect? { editor.frame }
+}
+func AXUIElementSetAttributeValue(_ editor: FixtureEditor, _ attribute: CFString, _ value: AXValue) -> AXError {
+    var range = CFRange()
+    guard attribute as String == kAXSelectedTextRangeAttribute as String, editor.acceptsRangeWrite,
+          AXValueGetValue(value, .cfRange, &range) else { return .failure }
+    editor.setRangeFromAX(NSRange(location: range.location, length: range.length))
+    return .success
+}
+protocol ChatLease {
+    var name: String { get }
+    var pid: pid_t { get }
+    var composerElement: FixtureEditor { get }
+    func sameDestination(as other: any ChatLease) -> Bool
+}
+struct Lease: ChatLease {
+    let name: String
+    var draft: String? = ""
+    var selection: NSRange? = NSRange(location: 0, length: 0)
+    let pid: pid_t
+    let composerElement = FixtureEditor()
+    func sameDestination(as other: any ChatLease) -> Bool {
+        name == other.name && pid == other.pid && composerElement === other.composerElement
+    }
+}
+typealias FocusedChatLease = Lease
+struct NSRunningApplication { let processIdentifier: pid_t; let bundleIdentifier: String }
+@MainActor struct NSWorkspace {
+    static let shared = NSWorkspace()
+    static let didDeactivateApplicationNotification = Notification.Name("FixtureApplicationDeactivated")
+    nonisolated static let applicationUserInfoKey = "application"
+    let notificationCenter = NotificationCenter()
+    var frontmostApplication: NSRunningApplication? { TargetActivator.front.map { NSRunningApplication(processIdentifier: $0.pid, bundleIdentifier: $0.bundleID) } }
+
+    func switchFront(to next: TargetKind) {
+        let previous = frontmostApplication
+        TargetActivator.front = next
+        if let previous, previous.processIdentifier != next.pid {
+            notificationCenter.post(name: Self.didDeactivateApplicationNotification, object: nil,
+                                    userInfo: [Self.applicationUserInfoKey: previous])
+        }
+    }
+}
+@MainActor final class AppendInteractionWatch {
+    private(set) var isObserving = false
+    private(set) var intervened = false
+    var containsEditorPoint: ((CGPoint) -> Bool)?
+    private var interventionPIDs: Set<pid_t> = []
+    private var deactivatedPIDs: Set<pid_t> = []
+    private let notificationCenter = NSWorkspace.shared.notificationCenter
+    private var deactivationObserver: NSObjectProtocol?
+    private var generation: UInt64 = 0
+    private var note = "none"
+    private(set) var lastEditorEventAt: TimeInterval?
+    private(set) var startedAt: TimeInterval = 0
+    // PRODUCTION_MONITORED_OWNER
+    // PRODUCTION_VERTICAL_SCROLL
+    // PRODUCTION_EVENT_OWNER
+    // PRODUCTION_KEY_POLICY
+    // PRODUCTION_EVENT_KIND
+    // PRODUCTION_EVENT_RECORD
+    private var sawNonEditingInput = false
+    func start() {
+        if let deactivationObserver { notificationCenter.removeObserver(deactivationObserver) }
+        generation &+= 1
+        isObserving = true
+        intervened = false
+        interventionPIDs.removeAll()
+        deactivatedPIDs.removeAll()
+        sawNonEditingInput = false
+        let token = generation
+        // PRODUCTION_DEACTIVATION_OBSERVER
+    }
+    deinit {
+        if let deactivationObserver { notificationCenter.removeObserver(deactivationObserver) }
+    }
+    // Construct events without posting them or registering a real system monitor.
+    func recordInput(pid: pid_t, editing: Bool) {
+        let code = editing ? kVK_ANSI_A : kVK_Escape
+        receive(CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true)!, pid: pid)
+    }
+    func recordClick(pid: pid_t, at point: CGPoint) {
+        receive(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)!, pid: pid)
+    }
+    func recordScroll(pid: pid_t, at point: CGPoint, dx: Int32, dy: Int32, flags: CGEventFlags = []) {
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
+        event.location = point
+        receive(event, pid: pid, flags: flags)
+    }
+    private func receive(_ cgEvent: CGEvent, pid: pid_t, flags: CGEventFlags = []) {
+        precondition(isObserving)
+        cgEvent.flags = flags
+        cgEvent.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(pid))
+        let event = NSEvent(cgEvent: cgEvent)!
+        precondition(event.type == .keyDown || event.windowNumber == 0)
+        record(event, local: false, token: generation, startedAt: startedAt)
+    }
+    // PRODUCTION_INTERACTION_POLICY
+}
 typealias TossConfiguration = String
-enum TossError: Error { case targetLaunched, activationFailed }
+enum TossError: Error { case targetLaunched, activationFailed, configuration, captureFailed, keysStillPressed }
 enum TargetFailure: Error, Hashable {
     case windowUnavailable, windowsAmbiguous, treeUnavailable, webAreaUnavailable, composerUnavailable,
-         composersAmbiguous, conversationUnavailable, currentThreadUnavailable, modalPresent, targetChanged
+         composersAmbiguous, conversationUnavailable, currentThreadUnavailable, modalPresent, targetChanged, focusFailed, draftChanged, selectionUnavailable, selectedText
 }
 enum ActivationPolicy { static func isReady(_ ready: Bool) -> Bool { ready } }
 @MainActor enum TargetActivator {
@@ -18,7 +154,10 @@ enum ActivationPolicy { static func isReady(_ ready: Bool) -> Bool { ready } }
     static var alwaysReady = true
     static var activations = 0
     static var delay: UInt64 = 0
-    static func observe(_ kind: TargetKind) -> Bool { alwaysReady || front == kind }
+    static func observe(_ kind: TargetKind) -> Bool {
+        if alwaysReady { front = kind }
+        return front == kind
+    }
     static func bringForward(_ kind: TargetKind, shouldContinue: () -> Bool) async throws -> Outcome {
         if observe(kind) { return .alreadyFront }
         activations += 1
@@ -33,26 +172,38 @@ struct CaptureRecord {
     var deviceClass: String?; var queued: String?
 }
 @MainActor final class FakeTarget {
-    var lease = Lease(name: "initial")
+    var lease: Lease
+    init(_ kind: TargetKind, chat: String) { lease = Lease(name: chat, pid: kind.pid) }
+    func changeChat(to name: String) { lease = Lease(name: name, pid: lease.pid) }
     var unavailable = false
     var requiresFocus = false
     var focusRecoveries = 0
     var focusDelay: UInt64 = 0
+    var onFirstReadAfterRangeWrite: (() -> Void)?
     func locateLease() throws -> any ChatLease {
-        if unavailable || requiresFocus { throw TargetFailure.currentThreadUnavailable }; return lease
+        if unavailable || requiresFocus { throw TargetFailure.focusFailed }
+        if lease.composerElement.rangeWrites > 0, let change = onFirstReadAfterRangeWrite {
+            onFirstReadAfterRangeWrite = nil
+            change()
+        }
+        var snapshot = lease
+        snapshot.selection = lease.composerElement.selection
+        return snapshot
     }
     func locateForCaptureLease(shouldContinue: (Int32) -> Bool) async throws -> any ChatLease {
         if requiresFocus {
-            guard shouldContinue(1) else { throw TargetFailure.targetChanged }
+            guard shouldContinue(lease.pid) else { throw TargetFailure.targetChanged }
             focusRecoveries += 1
             if focusDelay > 0 { try await Task.sleep(nanoseconds: focusDelay) }
-            guard shouldContinue(1) else { throw TargetFailure.targetChanged }
+            guard shouldContinue(lease.pid) else { throw TargetFailure.targetChanged }
             requiresFocus = false
         }
         return try locateLease()
     }
-    func raiseLeaseWindow(_ lease: any ChatLease) async throws {}
-    func openLeaseConversation(_ lease: any ChatLease) throws { self.lease = Lease(name: lease.name) }
+    func focusedWindow() -> AXUIElement? { AXUIElementCreateApplication(lease.pid) }
+    // PRODUCTION_DEFERRED_CHECK
+    // PRODUCTION_REVALIDATION
+    // PRODUCTION_SELECTION_PREFLIGHT
 }
 @MainActor final class FakeWorker {
     struct Config { let deviceClass: DeviceClass }
@@ -65,7 +216,7 @@ struct CaptureRecord {
     var connectionStatus = Connection()
     var deviceLocked: Bool?
     init(_ kind: DeviceClass) { self.kind = kind }
-    func capture(configuration: Config, requestID: String, file: URL, completion: @escaping (Data, Int32) -> Void) throws {
+    func capture(configuration: Config, requestID: String, file: URL, timeout: Double = 40, completion: @escaping (Data, Int32) -> Void) throws {
         precondition(configuration.deviceClass == kind, "worker device mismatch")
         precondition(pending == nil, "overlapping same-device RPC")
         precondition(file.lastPathComponent.hasPrefix(kind.rawValue + "-"), "wrong image device filename")
@@ -79,6 +230,7 @@ struct CaptureRecord {
         request.done(data, reason == nil ? 0 : 1)
     }
 }
+enum DeviceCopy { static var deviceClass = "" }
 enum CaptureProgressPolicy { static let noticeDelay = 2.0 }
 @MainActor final class DeviceCaptureAdapterFixture {
     struct EarlyCapture {
@@ -87,9 +239,8 @@ enum CaptureProgressPolicy { static let noticeDelay = 2.0 }
         var receivedAt: Double?
     }
     struct Transaction {
-        let id: UInt64; let uuid: String; let image: URL; let deviceClass: DeviceClass
-        let lease: any ChatLease
-        var kind: TargetKind = .chatGPT
+        let id: UInt64; let uuid: String; let lease: any ChatLease; let kind: TargetKind
+        let image: URL; let deviceClass: DeviceClass
         var destinationChanged = false
         var receivedAt: Double?
         var receipt: Bool?
@@ -113,7 +264,7 @@ enum CaptureProgressPolicy { static let noticeDelay = 2.0 }
     var devicePressRouting = DevicePressRouting()
     var deferredDeviceSelection: (chord: HotkeyChord, at: Double, lease: (any ChatLease)?)?
     let captureWorkers: [DeviceClass: FakeWorker] = [.iPad: FakeWorker(.iPad), .iPhone: FakeWorker(.iPhone)]
-    let padTarget = FakeTarget(), phoneTarget = FakeTarget()
+    let padTarget = FakeTarget(.chatGPT, chat: "pad-chat"), phoneTarget = FakeTarget(.claude, chat: "phone-chat")
     var pairedDeviceClass: DeviceClass? = .iPad
     var pairedDeviceClasses: Set<DeviceClass> = [.iPad, .iPhone]
     var blackFramePresses: Set<Double> = []
@@ -125,8 +276,8 @@ enum CaptureProgressPolicy { static let noticeDelay = 2.0 }
     var pipelineCaptures: [UInt64: EarlyCapture] = [:]
     var pipelineProgress: [String: (received: Double, expected: Double)] = [:]
     var slowPipelineIDs: Set<String> = []
-    var burstLeases: [String: String] = [:]
-    var queuedBindings: [Double: any ChatLease] = [:]
+    var burstLeases: [HotkeyChord: any ChatLease] = [:]
+    var queuedBindings: [Double: PressBinding] = [:]
     var queuedPrefetch: (capture: EarlyCapture, pressedAt: Double, arrivedAt: Double?)?
     var prefetchRequest: HotkeyRequest?
     var startingQueuedPress = false
@@ -150,11 +301,15 @@ enum CaptureProgressPolicy { static let noticeDelay = 2.0 }
     var failureReasons: [String] = []
     func targetFor(_ kind: TargetKind) -> FakeTarget { kind == .chatGPT ? padTarget : phoneTarget }
     func configuration() throws -> String { "synthetic" }
-    func workerConfiguration(_ value: String, deviceClass: DeviceClass) throws -> FakeWorker.Config { .init(deviceClass: deviceClass) }
+    func workerConfiguration(_ value: String, deviceClass: DeviceClass = .iPad) throws -> FakeWorker.Config { .init(deviceClass: deviceClass) }
     func cancelActivation() { activationTask?.task.cancel(); activationTask = nil; discardEarlyCapture() }
     func discardEarlyCapture() { earlyCapture = nil }
     var setupErrors = 0
-    func captureSetupFailed(_ request: HotkeyRequest, _ error: Error) { setupErrors += 1; earlyTargetFailure = true }
+    func captureSetupFailed(_ request: HotkeyRequest, _ error: Error) {
+        setupErrors += 1
+        earlyTargetFailure = true
+        finishTargetlessCapture()
+    }
     func startEarlyCapture(_ request: HotkeyRequest, config: String) {
         precondition(queuedPrefetch != nil, "retarget must adopt a staged UUID, not make another RPC")
         let saved = queuedPrefetch!.capture
@@ -162,26 +317,22 @@ enum CaptureProgressPolicy { static let noticeDelay = 2.0 }
             deviceClass: saved.deviceClass, result: saved.result, receivedAt: saved.receivedAt)
         queuedPrefetch = nil; prefetchRequest = request
     }
-    func beginCapture(_ request: HotkeyRequest, kind: TargetKind, config: String, lease: any ChatLease) throws {
-        let saved = earlyCapture!
-        let bound = queuedBindings.removeValue(forKey: request.startedAt)
-        let destinationChanged = deliveryBindingMissing || (bound != nil && !bound!.sameDestination(as: lease))
-        targetings.append((saved.deviceClass, lease.name, captureWorkers[saved.deviceClass]!.isBusy))
-        transaction = Transaction(id: request.id, uuid: saved.uuid, image: saved.image, deviceClass: saved.deviceClass,
-            lease: lease, kind: kind, destinationChanged: destinationChanged, receivedAt: saved.receivedAt)
-        earlyCapture = nil
-        if let result = saved.result { deliverCaptureResult(request, uuid: saved.uuid, image: saved.image, data: result.data, exitCode: result.exitCode) }
+    var adoptedPrefetchArrivedAt: Double?
+    var deviceEN: String { DeviceCopy.deviceClass }
+    var deviceZH: String { DeviceCopy.deviceClass }
+    var captureWorker: FakeWorker { preconditionFailure("device captures must use their prefetched worker") }
+    func releaseAbandonedCapture() { preconditionFailure("device capture unexpectedly lost its prefetch") }
+    func showCaptureStatus(requestID: String) {
+        guard let tx = transaction else { preconditionFailure("missing transaction") }
+        targetings.append((tx.deviceClass, tx.lease.name, captureWorkers[tx.deviceClass]!.isBusy))
     }
     func refreshMenuStatus() {}
     func writeLastRun() {}
     func updateTransferNotice() {}
     var targetlessFinishes = 0
-    final class Interaction {
-        var isObserving = false
-        var interventionPIDs: Set<Int32> = []
-        func start() { isObserving = true; interventionPIDs = [] }
-    }
-    let newDraftInteraction = Interaction()
+    var newDraftInteraction = AppendInteractionWatch()
+    var manualDeliveries: [DeviceClass] = []
+    var pasteTask: Task<Void, Never>?
     var failureCategory = "none", backendReason = "none"
     var targetKind = TargetKind.chatGPT
     var diagnosticRequestStartedAt: Double = 0
@@ -189,9 +340,20 @@ enum CaptureProgressPolicy { static let noticeDelay = 2.0 }
     var stages: [String] = []
     func selectedDeviceClass(requestID: UInt64) -> DeviceClass? { capturePipeline.delivering?.deviceClass }
     func settlePendingClipboard() {}
+    // Adapter callbacks below run once the synthetic keyboard is idle.
+    func keyboardReadyForPaste(readyAt: TimeInterval) -> Bool {
+        PasteInputPolicy.canPost(tracked: ModifierSnapshot(), live: ModifierSnapshot(), opportunity: .releasedKeys)
+    }
     func finishCaptureRecord(outcome: String) { captureRecord = nil }
     func setStatus(_ text: String, code: String) { stages.append(code) }
-    func finishTargetlessCapture() { targetlessFinishes += 1 }
+    func finishTargetlessCapture() {
+        targetlessFinishes += 1
+        guard earlyTargetFailure == true, let saved = earlyCapture, let result = saved.result,
+              captureFailureReason(result.data, exitCode: result.exitCode, requestID: saved.uuid) == nil else { return }
+        manualDeliveries.append(saved.deviceClass)
+        earlyTargetFailure = nil
+        earlyCapture = nil
+    }
     func captureFailureReason(_ data: Data, exitCode: Int32, requestID: String) -> String? {
         if case .failure(let reason) = CaptureCompletionPolicy.classify(data, exitCode: exitCode, requestID: requestID) { return reason }
         return nil
@@ -204,13 +366,32 @@ enum CaptureProgressPolicy { static let noticeDelay = 2.0 }
                 startCapture(request)
             case .pasteIntent(let request, let token):
                 guard let tx = transaction else { preconditionFailure("no target") }
-                deliveries.append((tx.deviceClass, tx.lease.name, token))
-                core.appendFinished(requestID: request.id)
-                transaction = nil
-                startQueuedPress()
+                pasteTask = Task { await self.deliverPaste(tx, request: request, token: token) }
             default: break
             }
         }
+    }
+    private func deliverPaste(_ tx: Transaction, request: HotkeyRequest, token: String) async {
+        let chatTarget = targetFor(tx.kind)
+        let readyAt = tx.receivedAt ?? ProcessInfo.processInfo.systemUptime
+        var didRequestCollapse = false
+        do {
+            guard !tx.destinationChanged else { throw TargetFailure.targetChanged }
+            while true {
+                do {
+                    // PRODUCTION_PASTE_PREFLIGHT
+                    deliveries.append((tx.deviceClass, tx.lease.name, token))
+                    break
+                } catch TossError.keysStillPressed {
+                    try await Task.sleep(nanoseconds: 16_000_000)
+                }
+            }
+        } catch {
+            manualDeliveries.append(tx.deviceClass)
+        }
+        core.appendFinished(requestID: request.id)
+        transaction = nil
+        startQueuedPress()
     }
     func captureReturned(_ request: HotkeyRequest, data: Data, exitCode: Int32) {
         guard let tx = transaction else { preconditionFailure("no target") }

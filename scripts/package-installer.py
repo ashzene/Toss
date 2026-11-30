@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import tempfile
 
+from artifact_name import artifact_name
+
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--payload', type=Path, default=root / 'build/release/Toss.app')
@@ -19,7 +21,7 @@ args = parser.parse_args()
 app = args.payload.resolve()
 out = args.output.resolve(); out.mkdir(parents=True, exist_ok=True)
 info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
-package_name = f"Toss Build {info['CFBundleVersion']} for iPhone+iPad"
+package_name = artifact_name(info, 'iPhone+iPad')
 subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
 signature = subprocess.run(['codesign', '-dv', '--verbose=4', str(app)], capture_output=True, text=True, check=True)
 digest = re.search(r'^CDHash=(\w+)$', signature.stderr, re.MULTILINE).group(1)
@@ -38,6 +40,8 @@ metadata = {'CFBundleIdentifier': 'io.github.ashzene.toss.installer' + ('.qa' if
     'LSMinimumSystemVersion': '14.0', 'LSUIElement': True, 'NSHighResolutionCapable': True,
     'CFBundleDevelopmentRegion': 'en',
     'TossPayloadIdentifier': info['CFBundleIdentifier'], 'TossPayloadHash': digest}
+if 'TossReleaseTag' in info:
+    metadata['TossReleaseTag'] = info['TossReleaseTag']
 (contents / 'Info.plist').write_bytes(plistlib.dumps(metadata))
 subprocess.run(['ditto', str(app), str(resources / 'Toss.app')], check=True)
 shutil.copyfile(app / 'Contents/Resources/Toss.icns', resources / 'Toss.icns')

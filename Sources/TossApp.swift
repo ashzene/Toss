@@ -180,7 +180,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     private var hasActiveWork: Bool { core.isBusy || capturePipeline.isBusy }
     private let captureAnimation = CaptureAnimation()
     private let appendInteraction = AppendInteractionWatch()
-    private let newDraftInteraction = AppendInteractionWatch()
+    private var newDraftInteraction = AppendInteractionWatch()
     private var backendTimings: [String: Double] = [:]
     private var connectionReused: Bool?
     private var successSounds: [SuccessSound: NSSound] = [:]
@@ -236,10 +236,22 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     private var lastPastePostedAt: Double?
     // Whether the last confirmed toss's tile has stopped growing (see startQueuedPress).
     private var landingSettle = AttachmentSighting.LandingSettleGate()
-    // Queued presses (Ashley 2026-10-28: 「就在原来的地方贴」), keyed by press time: the chat the
-    // press was made in, when it is provably the running toss's chat (same app, and no click,
-    // scroll or typing since that chat was checked). Taken from memory; no AX read on the key event.
-    private var queuedBindings: [Double: any ChatLease] = [:]
+    // Observe each bound press from admission, including time spent waiting for another paste.
+    // Delivery adopts the same watch so a navigation in the queue cannot be erased by later typing.
+    private struct PressBinding {
+        let lease: any ChatLease
+        let interaction: AppendInteractionWatch
+
+        @MainActor init?(locate: () throws -> any ChatLease) {
+            let watch = AppendInteractionWatch()
+            watch.start()
+            guard let lease = try? locate() else { return nil }
+            watch.containsEditorPoint = { point in AttachmentSighting.composerFrame(lease.composerElement)?.contains(point) == true }
+            self.lease = lease
+            self.interaction = watch
+        }
+    }
+    private var queuedBindings: [Double: PressBinding] = [:]
     // Per hotkey, the chat its presses go to while presses keep queuing (a burst); cleared when the
     // queue has run empty, so the first press of a new burst targets as usual.
     private var burstLeases: [HotkeyChord: any ChatLease] = [:]
@@ -1110,7 +1122,11 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showAbout() {
-        NSApp.orderFrontStandardAboutPanel(nil)
+        if let tag = Bundle.main.object(forInfoDictionaryKey: "TossReleaseTag") as? String {
+            NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: tag])
+        } else {
+            NSApp.orderFrontStandardAboutPanel(nil)
+        }
         NSApp.activate()
     }
 
@@ -1994,9 +2010,12 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         iPadWaker.poke()
         captureAnimation.begin(requestID: request.id)
         updateTransferNotice()
-        // Every composer can lose the user's intent while capture/AX work runs.
-        // Record navigation/edit interactions from before locating it until paste.
-        newDraftInteraction.start()
+        if let binding = queuedBindings[request.startedAt] {
+            newDraftInteraction = binding.interaction
+        } else {
+            newDraftInteraction = AppendInteractionWatch()
+            newDraftInteraction.start()
+        }
         failureCategory = "none"
         backendReason = "none"
         backendTimings = [:]
@@ -2018,7 +2037,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         if queued { captureRecord?.queued = queuedBindings[request.startedAt] == nil ? "unbound" : "bound" }
         // Reuse the keyboard editor bound at the press when the target is already in front.
         let frontReady = ActivationPolicy.isReady(TargetActivator.observe(kind))
-        if frontReady, let lease = queuedBindings[request.startedAt] {
+        if frontReady, let lease = queuedBindings[request.startedAt]?.lease {
             do {
                 setStatus(L("Checking the current window and chat…", "正在检查当前窗口和聊天…"), code: "locating_target")
                 // Speed (提速副本): ask the iPad now, so the screenshot RPC runs
@@ -2044,8 +2063,14 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
                 guard let self, self.isCurrentActivation(request.id) else { return }
                 if queued, self.queuedBindings[request.startedAt] == nil { throw TargetFailure.focusFailed }
                 if !frontReady {
+                    // A previously bound press lost its foreground window while queued.
+                    guard self.queuedBindings[request.startedAt] == nil else { throw TargetFailure.targetChanged }
                     let outcome = try await TargetActivator.bringForward(kind, shouldContinue: { [weak self] in
-                        self?.isCurrentActivation(request.id) == true && self?.newDraftInteraction.intervened == false
+                        guard let self, self.isCurrentActivation(request.id) else { return false }
+                        if !self.newDraftInteraction.intervened { return true }
+                        guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == kind.bundleID
+                        else { return false }
+                        return self.newDraftInteraction.allowsPaste(to: app.processIdentifier)
                     })
                     guard self.isCurrentActivation(request.id) else { return }
                     switch outcome {
@@ -2056,8 +2081,9 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
                 }
                 self.setStatus(L("Checking the current window and chat…", "正在检查当前窗口和聊天…"), code: "locating_target")
                 let lease: any ChatLease
-                if let bound = self.queuedBindings[request.startedAt] {
-                    try self.targetFor(kind).revalidateLease(bound, requireFocused: true)
+                if let bound = self.queuedBindings[request.startedAt]?.lease {
+                    guard self.newDraftInteraction.allowsPaste(to: bound.pid) else { throw TargetFailure.targetChanged }
+                    try self.targetFor(kind).revalidateForPaste(bound)
                     lease = bound
                 } else {
                     guard let expectedWindow = frontReady ? frontWindow : self.targetFor(kind).focusedWindow()
@@ -2224,13 +2250,24 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             guard let window = chatTarget.focusedWindow(), CFEqual(window, expectedWindow)
             else { throw TargetFailure.targetChanged }
             do {
+                // Typing can start during device selection or activation. Accept the editor the
+                // user is already typing in, without changing focus after their keystroke.
+                if newDraftInteraction.intervened {
+                    let focused = try chatTarget.locateLease()
+                    guard newDraftInteraction.allowsPaste(to: focused.pid),
+                          let window = chatTarget.focusedWindow(), CFEqual(window, expectedWindow)
+                    else { throw TargetFailure.targetChanged }
+                    return focused
+                }
                 return try await chatTarget.locateForCaptureLease(shouldContinue: { [weak self] _ in
                     guard let self else { return false }
                     return self.enabled && self.newDraftInteraction.isObserving &&
                         !self.newDraftInteraction.intervened
                 })
             }
-            catch let error as TargetFailure where attempt < attempts && settling.contains(error) {
+            catch let error as TargetFailure where attempt < attempts &&
+                (settling.contains(error) || (error == .targetChanged && newDraftInteraction.intervened &&
+                    NSWorkspace.shared.frontmostApplication.map { newDraftInteraction.allowsPaste(to: $0.processIdentifier) } == true)) {
                 attempt += 1
                 try await Task.sleep(nanoseconds: 120_000_000)
             }
@@ -2249,15 +2286,16 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         guard QueuedDestinationPolicy.binds(sourceAvailable: source != nil, watchObserving: watch.isObserving,
                                             inputInTargetApp: source.map { watch.interventionPIDs.contains($0.pid) } ?? true),
               let source else { return }
-        queuedBindings[pressed.at] = source
+        queuedBindings[pressed.at] = PressBinding { source }
     }
 
     private func beginCapture(_ request: HotkeyRequest, kind: TargetKind, config: TossConfiguration,
                               lease: any ChatLease) throws {
         guard let deviceClass = selectedDeviceClass(requestID: request.id) else { throw TossError.configuration }
         DeviceCopy.deviceClass = deviceClass.rawValue
+        newDraftInteraction.containsEditorPoint = { point in AttachmentSighting.composerFrame(lease.composerElement)?.contains(point) == true }
         setStatus(L("Chat verified. Preparing to capture your \(deviceEN)…", "聊天确认好了，准备截取 \(deviceZH)…"), code: "target_located")
-        let bound = queuedBindings.removeValue(forKey: request.startedAt)
+        let bound = queuedBindings.removeValue(forKey: request.startedAt)?.lease
         let destinationChanged = deliveryBindingMissing || QueuedDestinationPolicy.outcome(bound: bound != nil,
             sameDestination: bound?.sameDestination(as: lease) ?? false) == .manualPaste
         if !destinationChanged { burstLeases[kind == .chatGPT ? .options : .shifts] = lease }
@@ -2428,7 +2466,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             setStatus(L("Screenshot captured. Verifying the target…", "截图完成，正在确认目标…"), code: "captured")
             captureAnimation.captured(requestID: request.id, image: tx.image)
             handle(core.captureSucceeded(requestID: request.id, imageToken: tx.uuid,
-                                         at: ProcessInfo.processInfo.systemUptime))
+                                         at: ProcessInfo.processInfo.systemUptime, waitsForKeysInAdapter: true))
             prefetchQueuedScreenshot() // the worker is free again
         } catch {
             if Self.isQuietInterruption(error) {
@@ -2444,8 +2482,9 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func beginAppend(_ request: HotkeyRequest, token: String) {
-        guard let tx = transaction, tx.id == request.id, tx.uuid == token else { return }
+        guard let tx = transaction, tx.id == request.id, tx.uuid == token, let receipt = tx.receipt else { return }
         let chatTarget = targetFor(tx.kind)
+        let readyAt = tx.receivedAt ?? receipt.capturedAt
         appendTask = Task { @MainActor [weak self] in
             guard let self else { return }
             var postedDeadline: TimeInterval?
@@ -2457,8 +2496,6 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
                 try self.validateUninterruptedFocus(tx)
                 try Task.checkCancellation()
                 guard self.enabled, self.transaction?.id == tx.id else { throw TossError.cancelled }
-                try await self.waitForReleasedKeys(tx)
-                try self.validateUninterruptedFocus(tx)
                 // A previous Cmd+V that was never confirmed may still be waiting in a busy target:
                 // publishing this picture at once could let that late paste insert it (a double
                 // paste). Give it the same 1.5 s an attachment normally needs to show up.
@@ -2469,18 +2506,10 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
                     try Task.checkCancellation()
                     guard self.enabled, self.transaction?.id == tx.id else { throw TossError.cancelled }
                 }
-                let clipboard = try ClipboardTransaction.continuing(self.inheritedClipboard)
-                self.inheritedClipboard = nil
-                self.transaction?.clipboard = clipboard
-                try clipboard.publish(file: tx.image)
                 var foregroundRetries = 0
+                var didRequestCollapse = false
                 while true {
-                    try await self.waitForReleasedKeys(tx)
-                    try self.validateUninterruptedFocus(tx)
-                    try await self.retryingSettlingTree(tx) { try chatTarget.revalidateLease(tx.lease, requireFocused: true) }
-                    try clipboard.validate()
-                    try Task.checkCancellation()
-                    try self.validatePasteLifetime(tx)
+                    try await self.waitForPasteOpportunity(tx, readyAt: readyAt)
                     // AX reads can take time while another physical Option chord
                     // begins. A rejected preflight has emitted NO event; only that
                     // specific rejection may wait again. A posted paste never retries.
@@ -2501,8 +2530,26 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
                                 existing.tiles.count, memory == nil ? "no" : "yes", composer?.width ?? -1,
                                 memory?.composerWidth ?? -1, memory?.gap.map { String(format: "%.0f", $0) } ?? "-")
                         }
+                        try await self.retryingSettlingTree(tx) {
+                            try self.validateUninterruptedFocus(tx)
+                            guard self.keyboardReadyForPaste(readyAt: readyAt) else { throw TossError.keysStillPressed }
+                            try await chatTarget.prepareSelectionForPaste(tx.lease, didRequestCollapse: &didRequestCollapse)
+                        }
+                        try Task.checkCancellation()
+                        try self.validatePasteLifetime(tx)
+                        try self.validateUninterruptedFocus(tx)
+                        guard self.keyboardReadyForPaste(readyAt: readyAt) else { throw TossError.keysStillPressed }
+                        // Leave the user's clipboard available while they type and the image waits.
+                        if let clipboard = self.transaction?.clipboard {
+                            try clipboard.validate()
+                        } else {
+                            let clipboard = try ClipboardTransaction.continuing(self.inheritedClipboard)
+                            self.inheritedClipboard = nil
+                            self.transaction?.clipboard = clipboard
+                            try clipboard.publish(file: tx.image)
+                        }
                         self.captureAnimation.shieldPointer(requestID: tx.id)
-                        try PasteKeystroke.postOnce(to: tx.lease.pid)
+                        try PasteKeystroke.postOnce(to: tx.lease.pid) { self.pasteOpportunity(readyAt: readyAt) }
                         break
                     } catch TossError.keysStillPressed {
                         self.transaction?.waitedForKeys = true
@@ -2711,7 +2758,9 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         var attempt = 0
         while true {
             do { return try await body() }
-            catch TargetFailure.treeUnavailable where attempt < 5 {
+            catch let error as TargetFailure where attempt < 5 && (error == .treeUnavailable || error == .selectionUnavailable) {
+                // The renderer may transiently omit the selection or tree. A failed selection
+                // write/readback reports selectedText and must not move the user's selection again.
                 attempt += 1
                 try validatePasteLifetime(tx)
                 try await Task.sleep(nanoseconds: 60_000_000)
@@ -2719,15 +2768,29 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func waitForReleasedKeys(_ tx: Transaction) async throws {
+    private func pasteOpportunity(readyAt: TimeInterval) -> PasteInputPolicy.Opportunity {
+        let latest = max(monitor.lastPhysicalKeyTime ?? 0, newDraftInteraction.lastEditorEventAt ?? 0)
+        let edit = latest >= newDraftInteraction.startedAt ? latest : nil
+        return PasteInputPolicy.opportunity(readyAt: readyAt, lastEdit: edit, now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    private func keyboardReadyForPaste(readyAt: TimeInterval) -> Bool {
+        let opportunity = pasteOpportunity(readyAt: readyAt)
+        guard opportunity != .waiting else { return false }
+        return PasteInputPolicy.canPost(tracked: KeyMonitor.modifiers(), live: KeyMonitor.hidSnapshot(),
+                                        opportunity: opportunity,
+                                        selectingWithMouse: CGEventSource.buttonState(.hidSystemState, button: .left))
+    }
+
+    private func waitForPasteOpportunity(_ tx: Transaction, readyAt: TimeInterval) async throws {
         while true {
             try Task.checkCancellation()
             guard enabled, transaction?.id == tx.id else { throw TossError.cancelled }
             try validatePasteLifetime(tx)
-            if KeyMonitor.keys().allReleased { return }
+            try validateUninterruptedFocus(tx)
+            if keyboardReadyForPaste(readyAt: readyAt) { return }
             transaction?.waitedForKeys = true
-            // Poll HID without blocking the main run loop or accepting a second
-            // request. Every resume is followed by full target/draft validation.
+            // Keep the event monitors running while waiting for typing to pause.
             try await Task.sleep(nanoseconds: 16_000_000)
         }
     }
@@ -2766,12 +2829,10 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             L("Keys or draft changed. Cancelled; release the keys before trying again.", "按键或草稿变了，已取消。松开按键再试。"), code: "input_interrupted")
     }
 
-    // The user clicked, typed or scrolled since the last focus (Ashley 2026-10-28: never give
-    // up, paste in the original place): bring the leased window back and put the keyboard in
-    // the leased composer again. The lease check right before Cmd+V still refuses another chat.
+    // Ordinary edits are allowed only in the receiving process. The AX check immediately
+    // before Cmd+V independently verifies the original editor, chat, window and current selection.
     private func validateUninterruptedFocus(_ tx: Transaction) throws {
-        guard newDraftInteraction.isObserving,
-              !newDraftInteraction.intervened,
+        guard newDraftInteraction.allowsPaste(to: tx.lease.pid),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == tx.lease.pid
         else { throw TargetFailure.targetChanged }
     }
@@ -2890,6 +2951,20 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         startQueuedPress()
     }
 
+    private func retireFinishedDelivery() {
+        guard transaction == nil, activationTask == nil, !core.isBusy,
+              let delivered = capturePipeline.delivering else { return }
+        queuedBindings.removeValue(forKey: delivered.at)
+        pipelineCaptures.removeValue(forKey: delivered.id)
+        if let uuid = deliveryCaptureID {
+            slowPipelineIDs.remove(uuid)
+            pipelineProgress.removeValue(forKey: uuid)
+        }
+        deliveryCaptureID = nil
+        capturePipeline.deliveryFinished()
+        if !capturePipeline.isBusy { burstLeases.removeAll() }
+    }
+
     // Reserve targeting as soon as a transfer starts; the worker callback joins
     // that reservation. The next transfer can overlap this press's paste/readback.
     private func startQueuedPress(waited: Double = 0) {
@@ -2897,16 +2972,9 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in self?.startQueuedPress(waited: 1) }
             return
         }
-        guard enabled, !manualDeliveryPaused, transaction == nil, activationTask == nil, !core.isBusy else { return }
-        if let delivered = capturePipeline.delivering {
-            queuedBindings.removeValue(forKey: delivered.at)
-            pipelineCaptures.removeValue(forKey: delivered.id)
-            if let uuid = deliveryCaptureID {
-                slowPipelineIDs.remove(uuid); pipelineProgress.removeValue(forKey: uuid)
-            }
-            deliveryCaptureID = nil
-            capturePipeline.deliveryFinished()
-        }
+        guard enabled, transaction == nil, activationTask == nil, !core.isBusy else { return }
+        retireFinishedDelivery()
+        guard !manualDeliveryPaused else { return }
         pumpCaptures()
         // Held keys only postpone Cmd+V, never activation or locating the chat.
         guard let press = capturePipeline.takeForTargeting(), let saved = pipelineCaptures.removeValue(forKey: press.id) else {
@@ -3057,16 +3125,36 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     @discardableResult
     private func admitCapture(_ chord: HotkeyChord, at: Double, deviceClass: DeviceClass,
                               binding: (any ChatLease)? = nil, bindingCaptured: Bool = false) -> Bool {
-        if manualDeliveryPaused { manualDeliveryPaused = false; startQueuedPress() }
-        guard let press = capturePipeline.admit(chord, at: at, deviceClass: deviceClass) else {
+        if manualDeliveryPaused {
+            // A retry can arrive before the scheduled queue pass. Release the
+            // finished slot before deciding whether this press has to wait.
+            retireFinishedDelivery()
+            manualDeliveryPaused = false
+            startQueuedPress()
+        }
+        // A deferred, previously bound press may go to manual paste if its binding
+        // fails verification, even when the queue emptied between the two taps.
+        let needsOriginalBinding = bindingCaptured && binding != nil
+        guard let press = capturePipeline.admit(chord, at: at, deviceClass: deviceClass,
+                                                queued: needsOriginalBinding ? true : nil) else {
             menuStatus?.nudge()
             captureAnimation.showTransferNotice(L("Busy — try again shortly", "忙着传图，请稍后再试"))
             return false
         }
         if capturePipeline.running.count + capturePipeline.waitingCount > 1 { busyRepeatsTotal += 1 }
         let kind: TargetKind = chord == .options ? .chatGPT : .claude
-        if bindingCaptured { queuedBindings[press.at] = binding }
-        else { queuedBindings[press.at] = try? targetFor(kind).locateLease() }
+        if bindingCaptured {
+            // A deferred second tap held no queue slot or watch during the first tap.
+            // Verify its original snapshot before accepting edits from this point forward.
+            queuedBindings[press.at] = binding.flatMap { original in
+                PressBinding {
+                    try targetFor(kind).revalidateLease(original, requireFocused: true)
+                    return original
+                }
+            }
+        } else {
+            queuedBindings[press.at] = PressBinding { try targetFor(kind).locateLease() }
+        }
         pumpCaptures()
         startQueuedPress(waited: 1)
         updateTransferNotice()

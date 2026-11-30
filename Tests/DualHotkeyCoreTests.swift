@@ -21,6 +21,19 @@ enum DualHotkeyCoreTests {
     }
 
     static func main() {
+        // A validated production receipt starts its adapter's bounded typing wait even if
+        // there is no all-keys-up gap. It still authorizes exactly one append per frame.
+        for chord in [HotkeyChord.options, .shifts] {
+            var core = DualHotkeyCore()
+            _ = core.observe(up, at: 1, allowNewCapture: false)
+            let request = captures(core.beginDelivery(chord: chord, pressedAt: 1, at: 1))[0]
+            _ = core.observe(.init(ordinaryKey: true, onlyTextKeysDown: true), at: 1.1, allowNewCapture: false)
+            let actions = core.captureSucceeded(requestID: request.id, imageToken: "typing", at: 2, waitsForKeysInAdapter: true)
+            check(actions == [.pasteIntent(request, imageToken: "typing")], "typing cannot starve the guarded adapter")
+            check(core.tick(at: 6).isEmpty && core.observe(up, at: 6.1).isEmpty, "the held key and release never authorize another paste")
+            core.appendFinished(requestID: request.id)
+            check(!core.isBusy, "next queued capture can begin normally")
+        }
         // v2: fake clock/worker drives the same production reservation model. A
         // single press starts targeting with its capture still in flight, binds
         // after activation, and receives exactly one paste authorization.

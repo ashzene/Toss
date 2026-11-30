@@ -76,7 +76,8 @@ enum InstallerCopy {
     func applicationDidFinishLaunching(_ notification:Notification) {
         window=NSWindow(contentRect:NSRect(x:0,y:0,width:720,height:440),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
-        window.title = "Toss Build \(build)"
+        let tag = Bundle.main.object(forInfoDictionaryKey: "TossReleaseTag") as? String
+        window.title = "Toss \(tag ?? "Build \(build)")"
         window.isReleasedWhenClosed = false
         window.backgroundColor=NSColor(srgbRed:0.98,green:0.976,blue:0.961,alpha:1)
         window.isMovableByWindowBackground=true

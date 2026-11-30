@@ -63,6 +63,7 @@ struct HotkeyCore {
         let request: HotkeyRequest
         let imageToken: String
         let expiresAt: Double
+        let waitsForKeysInAdapter: Bool
     }
     private enum Phase {
         case idle
@@ -197,7 +198,7 @@ struct HotkeyCore {
     }
 
     mutating func captureSucceeded(requestID: UInt64, imageToken: String,
-                                   at now: Double) -> [HotkeyAction] {
+                                   at now: Double, waitsForKeysInAdapter: Bool = false) -> [HotkeyAction] {
         let expiry = expire(at: now)
         guard case .capturing(let request) = phase,
               request.id == requestID else { return expiry }
@@ -205,7 +206,7 @@ struct HotkeyCore {
             return expiry + cancel(reason: .captureFailed)
         }
         phase = .ready(Ready(request: request, imageToken: imageToken,
-                             expiresAt: now + imageLifetime))
+                             expiresAt: now + imageLifetime, waitsForKeysInAdapter: waitsForKeysInAdapter))
         return expiry + issuePasteIfReady(at: now)
     }
 
@@ -283,8 +284,9 @@ struct HotkeyCore {
     }
 
     private mutating func issuePasteIfReady(at now: Double) -> [HotkeyAction] {
-        guard now >= pasteNotBefore, keys.allReleased, originalChordReleased,
-              case .ready(let ready) = phase, now < ready.expiresAt else { return [] }
+        guard now >= pasteNotBefore, originalChordReleased,
+              case .ready(let ready) = phase, now < ready.expiresAt,
+              ready.waitsForKeysInAdapter || keys.allReleased else { return [] }
         phase = .appending(ready.request, expiresAt: ready.expiresAt) // Advance before exposing the effect.
         return [.pasteIntent(ready.request, imageToken: ready.imageToken)]
     }
@@ -300,6 +302,8 @@ struct ModifierSnapshot: Equatable {
     var command = false
     var function = false
     var ordinaryKey = false
+    // True only when the tap or HID poll positively identified every held ordinary key as text.
+    var onlyTextKeysDown = false
 
     // Both Options: Shift/Control/Command/Fn are contamination.
     var optionChord: HotkeyKeys {
@@ -576,10 +580,13 @@ struct DualHotkeyCore {
         return previous - queue.count
     }
 
-    mutating func captureSucceeded(requestID: UInt64, imageToken: String, at now: Double) -> [HotkeyAction] {
+    mutating func captureSucceeded(requestID: UInt64, imageToken: String, at now: Double,
+                                   waitsForKeysInAdapter: Bool = false) -> [HotkeyAction] {
         switch Self.chord(of: requestID) {
-        case .options: return options.captureSucceeded(requestID: requestID, imageToken: imageToken, at: now)
-        case .shifts: return shifts.captureSucceeded(requestID: requestID, imageToken: imageToken, at: now)
+        case .options: return options.captureSucceeded(requestID: requestID, imageToken: imageToken, at: now,
+                                                      waitsForKeysInAdapter: waitsForKeysInAdapter)
+        case .shifts: return shifts.captureSucceeded(requestID: requestID, imageToken: imageToken, at: now,
+                                                     waitsForKeysInAdapter: waitsForKeysInAdapter)
         }
     }
 

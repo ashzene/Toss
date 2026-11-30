@@ -9,8 +9,8 @@ private struct FocusedChatLease: ChatLease {
     let composerElement: AXUIElement
     let document: AXUIElement?
     let context: [String?]
-    let draft: String
-    let caret: Int
+    let draft: String?
+    let selection: NSRange?
 
     var pid: pid_t { app.processIdentifier }
     var isNewDraft: Bool { false }
@@ -109,8 +109,7 @@ final class FocusedChatTarget: ChatTarget {
             if let systemEditor, CFEqual(systemEditor, item) { systemAgrees = true }
             if CFEqual(item, window) {
                 guard systemAgrees else { throw TargetFailure.focusFailed }
-                let draft = try editorDraft(editor, until: deadline)
-                guard let caret = draft.caret else { throw TargetFailure.selectionUnavailable }
+                let draft = editorDraft(editor, until: deadline)
                 let currentFocus = attributes(application, ["AXFocusedWindow", "AXFocusedUIElement"], until: deadline)
                 guard let currentWindow = element(currentFocus["AXFocusedWindow"]), CFEqual(window, currentWindow),
                       let currentEditor = element(currentFocus["AXFocusedUIElement"]), CFEqual(editor, currentEditor),
@@ -120,7 +119,7 @@ final class FocusedChatTarget: ChatTarget {
                 lastComposerCount = 1
                 return FocusedChatLease(app: app, window: window, title: windowInfo["AXTitle"] as? String,
                                         composerElement: editor, document: document, context: context,
-                                        draft: draft.text, caret: caret)
+                                        draft: draft.text, selection: draft.selection)
             }
             let node = attributes(item, ancestry, until: deadline)
             guard permitsEditor(node) else { break }
@@ -239,7 +238,7 @@ final class FocusedChatTarget: ChatTarget {
                       CFEqual(lease.window, window), CFEqual(lease.composerElement, editor),
                       let document = lease.document, CFEqual(document, originalProof.document),
                       lease.context == originalProof.context,
-                      lease.draft.utf8.elementsEqual(originalProof.draft.utf8)
+                      lease.draft?.utf8.elementsEqual(originalProof.draft.utf8) == true
                 else { throw TargetFailure.targetChanged }
                 diagnosticSummary = "keyboard_focus; stage=recovered"
                 return lease
@@ -256,11 +255,11 @@ final class FocusedChatTarget: ChatTarget {
         let document: AXUIElement
         let context: [String?]
         let draft: String
-        let caret: Int?
+        let selection: NSRange?
 
         func matches(_ other: Self) -> Bool {
             CFEqual(document, other.document) && context == other.context &&
-                caret == other.caret && draft.utf8.elementsEqual(other.draft.utf8)
+                selection == other.selection && draft.utf8.elementsEqual(other.draft.utf8)
         }
     }
 
@@ -292,8 +291,9 @@ final class FocusedChatTarget: ChatTarget {
                       (node["AXSheets"] as? [AXUIElement] ?? []).isEmpty else { throw TargetFailure.targetChanged }
                 let context = documentContext(document, until: deadline)
                 guard context.contains(where: { $0?.isEmpty == false }) else { throw TargetFailure.targetChanged }
-                let draft = try editorDraft(editor, until: deadline)
-                return UnfocusedEditorProof(document: document, context: context, draft: draft.text, caret: draft.caret)
+                let draft = editorDraft(editor, until: deadline)
+                guard let text = draft.text else { throw TargetFailure.focusFailed }
+                return UnfocusedEditorProof(document: document, context: context, draft: text, selection: draft.selection)
             }
             if document == nil, node["AXRole"] as? String == "AXWebArea" { document = ancestor }
             item = element(node["AXParent"])
@@ -301,22 +301,21 @@ final class FocusedChatTarget: ChatTarget {
         throw TargetFailure.targetChanged
     }
 
-    private func editorDraft(_ editor: AXUIElement, until deadline: TimeInterval) throws -> (text: String, caret: Int?) {
-        let draft = attributes(editor, ["AXValue", "AXNumberOfCharacters", "AXSelectedTextRange"], until: deadline)
-        var caret: Int?
-        if let selection = draft["AXSelectedTextRange"], CFGetTypeID(selection) == AXValueGetTypeID() {
+    private func editorDraft(_ editor: AXUIElement, until deadline: TimeInterval) -> (text: String?, selection: NSRange?) {
+        let values = attributes(editor, ["AXValue", "AXNumberOfCharacters", "AXSelectedTextRange"], until: deadline)
+        var selection: NSRange?
+        if let raw = values["AXSelectedTextRange"], CFGetTypeID(raw) == AXValueGetTypeID() {
             var range = CFRange()
-            if AXValueGetValue(selection as! AXValue, .cfRange, &range),
-               range.location >= 0, range.location != NSNotFound {
-                guard range.length == 0 else { throw TargetFailure.selectedText }
-                caret = range.location
+            if AXValueGetValue(raw as! AXValue, .cfRange, &range), range.location >= 0,
+               range.location != NSNotFound, range.length >= 0, range.length <= Int.max - range.location {
+                selection = NSRange(location: range.location, length: range.length)
             }
         }
-        if let value = draft["AXValue"] as? String { return (value, caret) }
-        if draft["AXNumberOfCharacters"] as? Int == 0, (caret == nil || caret == 0), hasNoValue(draft["AXValue"]) {
-            return ("", caret)
+        if let text = values["AXValue"] as? String { return (text, selection) }
+        if values["AXNumberOfCharacters"] as? Int == 0, hasNoValue(values["AXValue"]) {
+            return ("", selection)
         }
-        throw TargetFailure.focusFailed
+        return (nil, selection)
     }
 
     private func sameElement(_ first: AXUIElement?, _ second: AXUIElement?) -> Bool {
@@ -327,11 +326,53 @@ final class FocusedChatTarget: ChatTarget {
         }
     }
 
+    // A deferred press with no input monitor still needs its original snapshot.
     func revalidateLease(_ lease: any ChatLease, requireFocused: Bool) throws {
-        guard let lease = lease as? FocusedChatLease,
-              let current = try locateLease() as? FocusedChatLease,
-              lease.sameDestination(as: current), lease.caret == current.caret,
-              lease.draft.utf8.elementsEqual(current.draft.utf8) else { throw TargetFailure.targetChanged }
+        guard let old = lease as? FocusedChatLease, let current = try locateLease() as? FocusedChatLease,
+              old.sameDestination(as: current), old.selection == current.selection,
+              let before = old.draft, let now = current.draft, before.utf8.elementsEqual(now.utf8)
+        else { throw TargetFailure.targetChanged }
+    }
+
+    func revalidateForPaste(_ lease: any ChatLease) throws {
+        let current = try locateLease()
+        guard lease.sameDestination(as: current) else { throw TargetFailure.targetChanged }
+    }
+
+    func prepareSelectionForPaste(_ lease: any ChatLease, didRequestCollapse: inout Bool) async throws {
+        guard let current = try locateLease() as? FocusedChatLease,
+              lease.sameDestination(as: current) else { throw TargetFailure.targetChanged }
+        guard let frame = AttachmentSighting.composerFrame(current.composerElement), !frame.isEmpty,
+              frame.minX.isFinite, frame.minY.isFinite, frame.width.isFinite, frame.height.isFinite
+        else { throw TargetFailure.composerUnavailable }
+        guard let selected = current.selection else { throw TargetFailure.selectionUnavailable }
+        guard selected.length > 0 else { return }
+
+        // A retry may use the user's new caret. Never move a second selection for this screenshot.
+        guard !didRequestCollapse else { throw TargetFailure.selectedText }
+        guard let before = current.draft else { throw TargetFailure.selectionUnavailable }
+        var insertion = CFRange(location: NSMaxRange(selected), length: 0)
+        guard let range = AXValueCreate(.cfRange, &insertion) else { throw TargetFailure.selectedText }
+        didRequestCollapse = true
+        guard AXUIElementSetAttributeValue(current.composerElement, kAXSelectedTextRangeAttribute as CFString, range) == .success
+        else { throw TargetFailure.selectedText }
+
+        // Electron can acknowledge the write while AX still reports the previous range.
+        // Yield between reads so input and focus changes are processed before posting the paste.
+        let expected = NSRange(location: insertion.location, length: 0)
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .milliseconds(300))
+        while true {
+            try Task.checkCancellation()
+            guard let checked = try locateLease() as? FocusedChatLease, current.sameDestination(as: checked)
+            else { throw TargetFailure.targetChanged }
+            guard let text = checked.draft else { throw TargetFailure.selectedText }
+            guard before.utf8.elementsEqual(text.utf8) else { throw TossError.keysStillPressed }
+            if checked.selection == expected { return }
+            if let observed = checked.selection, observed != selected { throw TossError.keysStillPressed }
+            guard clock.now < deadline else { throw TargetFailure.selectedText }
+            try await clock.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(25))))
+        }
     }
 
     func focusLease(_ lease: any ChatLease) async throws {

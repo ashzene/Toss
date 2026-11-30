@@ -95,10 +95,37 @@ enum ClipboardTransactionTests {
         check(retryTx.finish(pastePosted: true, consumptionConfirmed: true, targetTerminated: false), "restore can be retried after receipt")
         check(retry.items == original, "retry uses original snapshot")
 
+        // macOS may report an input-method process for a global typing event even while
+        // the original editor stays in front. Other events must retain their actual owner.
+        let chat: pid_t = 101, inputMethod: pid_t = 202, otherApp: pid_t = 303
+        let owner = AppendInteractionWatch.monitoredOwner(isGlobalEditingKey:reported:foreground:)
+        check(owner(true, inputMethod, chat) == chat, "typing attributed to the frontmost chat despite an input-method event owner")
+        check(owner(true, nil, chat) == chat, "a missing reported owner does not cancel typing in the frontmost chat")
+        check(owner(true, chat, otherApp) == otherApp, "a stale reported chat PID cannot authorize typing after switching apps")
+        check(owner(true, chat, nil) == nil, "unknown foreground during typing cannot authorize the reported chat")
+        check(owner(false, otherApp, chat) == otherApp, "a click or non-editing key retains its foreign owner even if the chat is frontmost")
+        check(owner(false, chat, otherApp) == chat, "non-editing events use their reported recipient")
+        check(owner(false, nil, chat) == nil, "unattributed non-editing input cannot borrow the frontmost chat PID")
+
         check(PasteInputPolicy.canPost(tracked: .init(), live: .init()), "idle keyboard allowed")
         check(!PasteInputPolicy.canPost(tracked: .init(), live: .init(ordinaryKey: true)), "fresh physical typing overrides stale tap")
         check(!PasteInputPolicy.canPost(tracked: .init(), live: .init(leftShift: true)), "held Shift detected without waiting for main queue")
         check(!PasteInputPolicy.canPost(tracked: .init(command: true), live: .init()), "tracked held modifier still blocks")
+        let textHeld = ModifierSnapshot(ordinaryKey: true, onlyTextKeysDown: true)
+        check(PasteInputPolicy.opportunity(readyAt: 10, lastEdit: nil, now: 10) == .releasedKeys, "idle capture has no artificial typing delay")
+        check(PasteInputPolicy.opportunity(readyAt: 10, lastEdit: 10.25, now: 10.649) == .waiting, "last edit restarts the 400ms pause")
+        check(PasteInputPolicy.opportunity(readyAt: 10, lastEdit: 10.25, now: 10.65) == .releasedKeys, "quiet period permits ordinary delivery")
+        check(PasteInputPolicy.opportunity(readyAt: 10, lastEdit: 13.99, now: 14) == .continuedTyping, "continuous edits cannot extend the four-second deadline")
+        check(!PasteInputPolicy.canPost(tracked: .init(), live: .init(), opportunity: .waiting), "a momentary gap between letters is not quiet")
+        check(!PasteInputPolicy.canPost(tracked: textHeld, live: textHeld, opportunity: .releasedKeys), "before the deadline a physical release is required")
+        check(PasteInputPolicy.canPost(tracked: textHeld, live: textHeld, opportunity: .continuedTyping), "after the deadline normal typing can overlap the single targeted event")
+        check(!PasteInputPolicy.canPost(tracked: .init(), live: .init(), opportunity: .continuedTyping, selectingWithMouse: true), "do not collapse a selection during a drag")
+        for blocked in [ModifierSnapshot(ordinaryKey: true), .init(command: true), .init(control: true),
+                        .init(leftOption: true), .init(function: true),
+                        .init(leftShift: true, rightShift: true, ordinaryKey: true, onlyTextKeysDown: true)] {
+            check(!PasteInputPolicy.canPost(tracked: textHeld, live: blocked, opportunity: .continuedTyping), "unsafe live key/chord still blocks at the deadline")
+            check(!PasteInputPolicy.canPost(tracked: blocked, live: textHeld, opportunity: .continuedTyping), "unsafe tracked key/chord still blocks at the deadline")
+        }
         check(TossError.activationFailed.errorDescription?.contains("No screenshot was taken") == false, "activation can overlap capture")
         // An unconfirmed paste never blocks the next keypress: it hands over the original clipboard.
         let chain = FakeClipboard(original), first = try start(chain)
