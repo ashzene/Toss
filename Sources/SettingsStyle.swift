@@ -145,11 +145,10 @@ enum SettingsStyle {
     // 「白色界面全部换成之前那个黄黄的」, F0EEE6, the card tone of her reference (10-29)).
     static let paper = rgb(0xF0EEE6)
     static let nearBlack = rgb(0x060606)
-    // Raised light: keycaps and switch knobs on paper, and the ink of dark mode. The 10-23 off-white,
-    // also the app icon's glyph (Assets/Toss.icon/icon.json); never pure white.
+    // Raised light surfaces for keycaps and switch knobs on paper.
     static let raised = rgb(0xFAF9F5)
     static let background = dynamic(paper, nearBlack)
-    static let ink = dynamic(rgb(0x141413), raised)
+    static let ink = dynamic(nearBlack, paper)
     static let solidControlFill = dynamic(nearBlack, paper)
     static let solidControlInk = background
     static let secondaryControlFill = dynamic(paper, rgb(0x0D0D0C))
@@ -157,7 +156,7 @@ enum SettingsStyle {
     // Hairline one step darker than on the old paper, so it keeps the same contrast (1.2:1).
     static let line = dynamic(rgb(0xDCDAD2), rgb(0x2A2926))
     static let key = dynamic(raised, rgb(0x1E1E1C))
-    static let keyEdge = dynamic(rgb(0x141413, alpha: 0.12), rgb(0xFFFFFF, alpha: 0.10))
+    static let keyEdge = dynamic(nearBlack.withAlphaComponent(0.12), rgb(0xFFFFFF, alpha: 0.10))
     static let knobOff = dynamic(raised, rgb(0x8A8882))
     static let ok = dynamic(rgb(0x2E9E5B), rgb(0x3CC273))
     static let accent = dynamic(rgb(0xD9622B), rgb(0xF07A43))
