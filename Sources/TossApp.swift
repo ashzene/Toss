@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import CryptoKit
 import Network
+import UniformTypeIdentifiers
 
 struct TossConfiguration: Decodable {
     let python: String
@@ -34,6 +35,8 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     private var diagnosticStatus: NSTextField?
     private var diagnosticWindow: NSWindow?
     private var diagnosticText: NSTextView?
+    private var diagnosticActions: NSStackView?
+    private var diagnosticSnapshot: Data?
     private let logExportQueue = DispatchQueue(label: "Toss.log-export", qos: .utility)
     private let logExportNotice = LogExportNotice()
     private var exportingLogs = false
@@ -546,7 +549,6 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         _ = add(menu, L("Allow Accessibility Access…", "允许辅助功能…"), #selector(requestAccessibility))
         _ = add(menu, L("Installation and Usage Guide", "安装和使用说明"), #selector(showInstructions))
         _ = add(menu, L("View Diagnostics", "查看诊断信息"), #selector(showDiagnostics))
-        _ = add(menu, L("Copy Diagnostics", "复制诊断信息"), #selector(copyDiagnostics))
         menu.addItem(.separator())
         _ = add(menu, L("Quit", "退出"), #selector(quit))
         menuStatus = makeStatusController(item: item, menu: menu)
@@ -797,8 +799,6 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         _ = moreItem(L("Cancel Capture", "取消截图"), #selector(cancelCurrent))
         _ = moreItem(L("Refresh Access", "刷新权限"), #selector(refreshPermissions))
         more.addItem(.separator())
-        _ = moreItem(L("Copy Diagnostics", "复制诊断信息"), #selector(copyDiagnostics))
-        more.addItem(.separator())
         forgetMenuItem = moreItem(L("Forget This Device…", "忘记这台设备…"), #selector(forgetDevice))
         settingsMore = more
         let footer = hstack([SettingsPill(L("Setup guide", "设置引导"), target: self, action: #selector(openOnboarding)),
@@ -838,6 +838,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             SettingsAppearanceTransition.apply(choice.appearance, to: settingsWindow,
                 animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         }
+        diagnosticWindow?.appearance = choice.appearance
         menuStatus?.applyAppearance(choice)
     }
 
@@ -1938,6 +1939,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             choose.addButton(withTitle: "iPad"); choose.addButton(withTitle: "iPhone")
             choose.addButton(withTitle: L("Forget Both", "都忘掉"))
             choose.addButton(withTitle: L("Cancel", "取消"))
+            choose.window.appearance = AppAppearance.choice.appearance
             SettingsStyle.applyAlertBackground(to: choose)
             switch choose.runModal() {
             case .alertFirstButtonReturn: kinds = [.iPad]
@@ -1960,6 +1962,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: L("Forget", "忘记"))
         }
         alert.addButton(withTitle: L("Cancel", "取消"))
+        alert.window.appearance = AppAppearance.choice.appearance
         SettingsStyle.applyAlertBackground(to: alert)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         for kind in kinds {
@@ -3520,12 +3523,34 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func copyDiagnostics() {
-        guard !hasActiveWork else { return }
-        if let data = diagnosticsData(), let text = String(data: data, encoding: .utf8) {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+        guard !uninstalling, !hasActiveWork, let diagnosticSnapshot else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(String(decoding: diagnosticSnapshot, as: UTF8.self), forType: .string)
+    }
+
+    @objc private func exportDiagnostics() {
+        guard !uninstalling, let diagnosticSnapshot, let window = diagnosticWindow,
+              window.attachedSheet == nil else { return }
+        let panel = NSSavePanel()
+        panel.appearance = window.appearance
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "Toss Diagnostics.json"
+        panel.beginSheetModal(for: window) { [weak window] response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try diagnosticSnapshot.write(to: url, options: .atomic)
+            } catch {
+                guard let window else { return }
+                let alert = NSAlert()
+                alert.messageText = L("Couldn’t export diagnostics", "无法导出诊断信息")
+                alert.informativeText = error.localizedDescription
+                alert.window.appearance = window.appearance
+                SettingsStyle.applyAlertBackground(to: alert)
+                alert.beginSheetModal(for: window)
+            }
         }
     }
+
     private func diagnosticsData() -> Data? {
         let summary: [String: Any] = ["version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown", "status_code": lastCode,
             "connection_status": currentConnection.state.rawValue, "ipad_keepalive": keepAliveState, "ipad_keepalive_sent": iPadWaker.keepAliveCount,
@@ -3564,14 +3589,17 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func showDiagnostics() {
         // Shows only previously collected metrics and this helper's own permissions.
-        // Never inspects another app, starts a capture, or touches the clipboard.
+        // Opening this window never inspects another app, starts a capture, or touches the clipboard.
         if diagnosticWindow == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 470),
                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            window.appearance = AppAppearance.choice.appearance
             window.title = L("Toss · Diagnostics · No Chat Content", "Toss · 诊断信息 · 不含聊天内容")
             window.isReleasedWhenClosed = false
-            let scroll = NSScrollView(frame: window.contentView!.bounds)
-            scroll.autoresizingMask = [.width, .height]
+            window.contentMinSize = NSSize(width: 360, height: 220)
+            let content = window.contentView!
+            let scroll = NSScrollView(frame: content.bounds)
+            scroll.translatesAutoresizingMaskIntoConstraints = false
             scroll.hasVerticalScroller = true
             let text = NSTextView(frame: scroll.bounds)
             text.isEditable = false
@@ -3580,19 +3608,41 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             text.autoresizingMask = [.width]
             text.textContainer?.widthTracksTextView = true
             text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-            // Share the same window background in both appearances.
-            text.backgroundColor = SettingsStyle.background
+            text.textColor = SettingsStyle.ink
             text.drawsBackground = false
             scroll.drawsBackground = false
             text.textContainerInset = NSSize(width: 14, height: 14)
             scroll.documentView = text
-            window.contentView!.addSubview(scroll)
+
+            let actions = NSStackView(views: [
+                SettingsPill(L("Copy Diagnostics", "复制诊断信息"), target: self, action: #selector(copyDiagnostics)),
+                SettingsPill(L("Export…", "导出…"), kind: .filled, target: self, action: #selector(exportDiagnostics))
+            ])
+            actions.spacing = 8
+            actions.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(scroll)
+            content.addSubview(actions)
+            NSLayoutConstraint.activate([
+                scroll.topAnchor.constraint(equalTo: content.topAnchor),
+                scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                scroll.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -8),
+                actions.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+                actions.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 16),
+                actions.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14)
+            ])
             SettingsStyle.applyUnifiedWindowStyle(in: window)
             window.center()
             diagnosticWindow = window
             diagnosticText = text
+            diagnosticActions = actions
         }
-        diagnosticText?.string = diagnosticsData().flatMap { String(data: $0, encoding: .utf8) } ?? L("Diagnostics unavailable", "诊断信息不可用")
+        diagnosticSnapshot = diagnosticsData()
+        diagnosticText?.string = diagnosticSnapshot.map { String(decoding: $0, as: UTF8.self) }
+            ?? L("Diagnostics unavailable", "诊断信息不可用")
+        for case let button as NSButton in diagnosticActions?.arrangedSubviews ?? [] {
+            button.isEnabled = diagnosticSnapshot != nil
+        }
         diagnosticWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
