@@ -222,7 +222,7 @@ enum SettingsStyle {
     nonisolated(unsafe) static var settingsTop: CGFloat = 44
     nonisolated(unsafe) static var settingsSectionGap: CGFloat = 28
     nonisolated(unsafe) static var settingsInlineNotes = false // notes back under the title (「新开一行像以前那样放下面」)
-    static let settingsBottom: CGFloat = 36 // Settings: pill row → window edge, same as the side margin (「最底下也感觉很拥挤」)
+    static let settingsBottom: CGFloat = 36.75 // Align the footer gap midpoint with the title’s optical midpoint.
     static let settingsFooterGap: CGFloat = 30 // Settings: last divider → pill row
     static var guideHeight: CGFloat { pick(540, 590, 640) } // guide window, tall enough for its tallest state
 
