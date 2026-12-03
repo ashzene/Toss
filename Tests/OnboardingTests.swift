@@ -704,10 +704,8 @@ struct OnboardingTests {
 
         // The uninstaller keeps Accessibility so a reinstall passes step 2 at once.
         if !dir.isEmpty {
-            for name in ["Uninstall.command", "卸载.command"] {
-                let script = (try? String(contentsOfFile: dir + "/../" + name, encoding: .utf8)) ?? ""
-                check(!script.isEmpty && !script.contains("tccutil") && script.contains("--unregister-login-item"))
-            }
+            let script = (try? String(contentsOfFile: dir + "/../Uninstall.command", encoding: .utf8)) ?? ""
+            check(!script.isEmpty && !script.contains("tccutil") && script.contains("--unregister-login-item"))
         }
         print("Onboarding: \(count - failures) passed, \(failures) failed, \(count) total; width \(widthChecks - widthFailures)/\(widthChecks), non-width failures \(failures - widthFailures); \(reportedWidths.count) distinct width records; windows never shown.")
         return failures == 0

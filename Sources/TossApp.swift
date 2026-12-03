@@ -311,7 +311,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         return path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/")
     }
 
-    // Replaces 安装.command: copy to Applications and remove the download
+    // Copy to Applications and remove the download
     // quarantine (else macOS blocks the bundled runtime). Asks once; macOS shows
     // its own password window only when Applications needs an administrator.
     // Returns true when this instance is about to quit (relaunch or declined).

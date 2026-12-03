@@ -37,25 +37,23 @@ struct UninstallTests {
     }
 
     static func compareScripts(_ source: URL) throws {
-        for name in ["Uninstall.command", "卸载.command"] {
-            let script = try String(contentsOf: source.appendingPathComponent(name), encoding: .utf8)
-            let assignments = try captures(#"^(TASK_[A-Z_]+)="\$HOME/([^"]+)"$"#, in: script)
-            let removalLines = script.components(separatedBy: .newlines).filter { $0.hasPrefix("/bin/rm ") }
-            check(removalLines.count == 1, "One explicit legacy removal command")
-            let command = removalLines[0]
-            let operands = try captures(#""\$(TASK_[A-Z_]+)""#, in: command).map { $0[0] }
-            check(command == "/bin/rm -rf -- " + operands.map { "\"$\($0)\"" }.joined(separator: " "),
-                  "No unparsed/literal extra removal operand")
-            check(operands.filter { $0 == "TASK_APP" }.count == 1, "App is exactly one separately recycled operand")
-            let dataOperands = operands.filter { $0 != "TASK_APP" }
-            let paths = try dataOperands.map { variable -> String in
-                let values = assignments.filter { $0[0] == variable }
-                guard values.count == 1 else { throw Failure.injected }
-                return values[0][1]
-            }
-            check(paths.sorted() == UninstallPolicy.relativePaths.sorted(), "Exact path equality with \(name)")
-            check(script.contains("Accessibility stays granted"), "Command scripts preserve Accessibility permission")
+        let script = try String(contentsOf: source.appendingPathComponent("Uninstall.command"), encoding: .utf8)
+        let assignments = try captures(#"^(TASK_[A-Z_]+)="\$HOME/([^"]+)"$"#, in: script)
+        let removalLines = script.components(separatedBy: .newlines).filter { $0.hasPrefix("/bin/rm ") }
+        check(removalLines.count == 1, "One explicit legacy removal command")
+        let command = removalLines[0]
+        let operands = try captures(#""\$(TASK_[A-Z_]+)""#, in: command).map { $0[0] }
+        check(command == "/bin/rm -rf -- " + operands.map { "\"$\($0)\"" }.joined(separator: " "),
+              "No unparsed/literal extra removal operand")
+        check(operands.filter { $0 == "TASK_APP" }.count == 1, "App is exactly one separately recycled operand")
+        let dataOperands = operands.filter { $0 != "TASK_APP" }
+        let paths = try dataOperands.map { variable -> String in
+            let values = assignments.filter { $0[0] == variable }
+            guard values.count == 1 else { throw Failure.injected }
+            return values[0][1]
         }
+        check(paths.sorted() == UninstallPolicy.relativePaths.sorted(), "Exact path equality with Uninstall.command")
+        check(script.contains("Accessibility stays granted"), "Command script preserves Accessibility permission")
         let build = try String(contentsOf: source.appendingPathComponent("scripts/build-release.py"), encoding: .utf8)
         check(!build.contains("Uninstall.command"), "DMG build no longer stages a command uninstaller")
         check(build.contains(#"VERSION, BUILD = "1.0.3", "#), "Version stays 1.0.3 (build numbers only go up)")
