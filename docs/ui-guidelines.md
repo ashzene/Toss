@@ -1,6 +1,6 @@
 # Toss 界面规范手册
 
-**适用范围**　Toss for iPhone+iPad 的 macOS 设置窗口，以及引导完成页的按钮尺寸。设置规范以 Build 188 的源码基线 `54d8bb7` 和原窗口实测为依据。源码尺寸和实测标注均以 macOS 点（pt）为单位。[构建版本](../scripts/build-release.py#L25) · [设置窗口](../Sources/TossApp.swift#L622)
+**适用范围**　Toss for iPhone+iPad 的 macOS 设置窗口，以及设置引导中的主操作按钮尺寸。设置规范以 Build 188 的源码基线 `54d8bb7` 和原窗口实测为依据。源码尺寸和实测标注均以 macOS 点（pt）为单位。[构建版本](../scripts/build-release.py#L25) · [设置窗口](../Sources/TossApp.swift#L622)
 
 ## 配色 · Paper & Ink
 
@@ -54,7 +54,8 @@ Build 188 的 macOS 窗控以外框左上角为原点，三个圆心依次为 `(
 
 | 控件 | 规格与用法 |
 | --- | --- |
-| 胶囊按钮 `SettingsPill` | 紧凑胶囊高 `27 pt`，两端 `R13.5`。常规胶囊高 `32 pt`，两端 `R16`。按钮宽度随文字变化，见下方原窗口实测。`filled` 用于配对或检查设备，`ghost` 用于常规操作。macOS 26 起，两者使用原生玻璃胶囊。`quiet` 使用下划线文字，控件高度为 `26 pt`。 |
+| 胶囊按钮 `SettingsPill` | 高度与两端半径见下方两组规格。`filled` 用于配对或检查设备，`ghost` 用于常规操作。macOS 26 起，两者使用原生玻璃胶囊。 |
+| 文字按钮 | `Quit Toss`、`Uninstall Toss…` 和引导页的 `Back` 使用下划线文字。 |
 | 开关 `SettingsSwitch` | 用于持续生效的布尔设置。点击和拖拽由系统 `Toggle` 处理。登录项与通知开关保留对应的辅助功能名称。 |
 | 键帽 `SettingsKeycap` | `28 × 26 pt`，两枚键帽和 `+` 之间各留 `7 pt`。键帽提供按压反馈，实际快捷键由左右修饰键触发。 |
 | 下拉菜单 `NSPopUpButton` | 外观提供跟随系统、浅色和深色。语言默认跟随系统，各语言用自身名称显示。选择生效的语言后，Toss 重新打开并回到设置窗口。 |
@@ -62,22 +63,16 @@ Build 188 的 macOS 窗控以外框左上角为原点，三个圆心依次为 `(
 
 [按钮、开关、键帽与状态](../Sources/SettingsStyle.swift#L275) · [外观和语言选择](../Sources/TossApp.swift#L820)
 
-### 按钮 · 原窗口实测
+### 胶囊按钮 · 高度和端部圆弧
 
-以本机 Build 188 的英文浅色设置窗口和英文深色引导完成页为准。沿按钮可见边缘测量，排除外部阴影。设置窗口的 `1280 px` 对应 `640 pt`，引导页窗口的 `1080 px` 对应 `540 pt`，两张画面均按 2× 换算。
+以 Build 188 的原窗口可见轮廓为准。胶囊两端各为半圆，圆弧半径为可见高度的一半。
 
-| 窗口 | 按钮 | 宽 × 高（px） | 宽 × 高（pt） | 两端半径（pt） |
-| --- | --- | ---: | ---: | ---: |
-| 设置 | `Turn Off` | 160 × 64 | 80 × 32 | R16 |
-| 设置 | `Retry` | 114 × 54 | 57 × 27 | R13.5 |
-| 设置 | `Setup guide` | 184 × 54 | 92 × 27 | R13.5 |
-| 设置 | `Diagnostics` | 182 × 54 | 91 × 27 | R13.5 |
-| 设置 | `More…` | 128 × 54 | 64 × 27 | R13.5 |
-| 引导完成页 | `Done` | 126 × 64 | 63 × 32 | R16 |
+| 操作类型 | 可见高度 | 两端半径 | 按钮 |
+| --- | ---: | ---: | --- |
+| 主操作（Primary Actions） | 32 pt | R16 | 改变 Toss 的运行状态（`Turn On` / `Turn Off`），推进或完成设置引导（`Continue` / `Done`）。 |
+| 辅助操作（Secondary Actions） | 27 pt | R13.5 | 重试连接（`Retry`）、打开设置引导（`Setup guide`）、查看诊断（`Diagnostics`）或打开更多选项（`More…`）。 |
 
-半径按胶囊端部的半圆标注。单个 Option 或 Shift 键帽的可见尺寸为 `56 × 52 px`（`28 × 26 pt`）。`Quit Toss`、`Uninstall Toss…` 和引导页的 `Back` 为下划线文字。
-
-[设置窗口与按钮实测尺寸图](drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt%20-%20Switch%20Details.pdf)（第 2 页）
+[设置窗口总览与胶囊按钮尺寸图](drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt%20-%20Switch%20Details.pdf)
 
 ### 开关 · 静止状态
 
