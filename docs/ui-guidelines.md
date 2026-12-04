@@ -72,7 +72,7 @@ Build 188 的 macOS 窗控以外框左上角为原点，三个圆心依次为 `(
 | 主操作（Primary Actions） | 32 pt | R16 | 改变 Toss 的运行状态（`Turn On` / `Turn Off`），推进或完成设置引导（`Continue` / `Done`）。 |
 | 辅助操作（Secondary Actions） | 27 pt | R13.5 | 重试连接（`Retry`）、打开设置引导（`Setup guide`）、查看诊断（`Diagnostics`）或打开更多选项（`More…`）。 |
 
-[设置窗口总览与胶囊按钮尺寸图](drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt%20-%20Switch%20Details.pdf)
+[胶囊按钮样本与开关详图](drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt%20-%20Switch%20Details.pdf)
 
 ### 开关 · 静止状态
 
