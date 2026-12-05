@@ -4,17 +4,17 @@
 
 ## 配色 · Paper & Ink
 
-**Paper White**　配色表和配图统一使用 `#FAFAF5`。
+**Paper White**　配色表和配图统一使用 `#FAF9F6`。
 
 | 用途 | 浅色 Light | 深色 Dark |
 | --- | --- | --- |
-| 窗口底色 `background` | `#FAFAF5` | `#060606` |
-| 主文字 `ink`、实底按钮背景 `solidControlFill` | `#060606` | `#FAFAF5` |
-| 实底按钮文字 `solidControlInk` | `#FAFAF5` | `#060606` |
-| 次要按钮底色 `secondaryControlFill` | `#FAFAF5` | `#0D0D0C` |
+| 窗口底色 `background` | `#FAF9F6` | `#060606` |
+| 主文字 `ink`、实底按钮背景 `solidControlFill` | `#060606` | `#FAF9F6` |
+| 实底按钮文字 `solidControlInk` | `#FAF9F6` | `#060606` |
+| 次要按钮底色 `secondaryControlFill` | `#FAF9F6` | `#0D0D0C` |
 | 说明文字 `muted` | `#65645F` | `#A3A19A` |
 | 分隔线 `line` | `#DCDAD2` | `#2A2926` |
-| 键帽底色 `key` | `#FAFAF5` | `#1E1E1C` |
+| 键帽底色 `key` | `#FAF9F6` | `#1E1E1C` |
 | 已连接、已配对等状态 `ok` | `#2E9E5B` | `#3CC273` |
 | 连接中、未连接等状态 `accent` | `#D9622B` | `#F07A43` |
 
@@ -90,8 +90,8 @@ Build 188 的 macOS 窗控以外框左上角为原点，三个圆心依次为 `(
 
 | 状态 | 浅色 Light 轨道 | 浅色 Light 滑块 | 深色 Dark 轨道 | 深色 Dark 滑块 |
 | --- | --- | --- | --- | --- |
-| OFF | `#DCDAD2` | `#FAFAF5` | `#2A2926` | `#8A8882` |
-| ON | `#060606` | `#FAFAF5` | `#FAFAF5` | `#060606` |
+| OFF | `#DCDAD2` | `#FAF9F6` | `#2A2926` | `#8A8882` |
+| ON | `#060606` | `#FAF9F6` | `#FAF9F6` | `#060606` |
 
 ON 且等待授权时，轨道使用 `muted`（浅色 `#65645F`，深色 `#A3A19A`）。禁用状态以 50% 不透明度绘制轨道和滑块。轨道阴影为 26% 不透明度的黑色，向下偏移 `2 pt`，模糊半径 `3 pt`。尺寸以实心轮廓为准。
 
