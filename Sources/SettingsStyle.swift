@@ -59,7 +59,7 @@ enum SettingsAppearanceTransition {
         oldAppearance.performAsCurrentDrawingAppearance {
             content.cacheDisplay(in: frame, to: bitmap)
         }
-        var background: CGColor = SettingsStyle.paper.cgColor
+        var background: CGColor = TossWindowSurface.paperWhite.cgColor
         oldAppearance.performAsCurrentDrawingAppearance { background = SettingsStyle.background.cgColor }
         guard let snapshot = bitmap.cgImage,
               let image = composite(snapshot, background: background,
@@ -141,16 +141,15 @@ enum SettingsStyle {
     static func dynamic(_ light: NSColor, _ dark: NSColor) -> NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
     }
-    // Toss paper, the light surface of every Toss window, popover and toast (Ashley 2026-10-29:
-    // 「白色界面全部换成之前那个黄黄的」, F0EEE6, the card tone of her reference (10-29)).
+    // The existing paper tone for controls and dark-mode foregrounds.
     static let paper = rgb(0xF0EEE6)
     static let nearBlack = rgb(0x060606)
     // Raised light surfaces for keycaps and switch knobs on paper.
     static let raised = rgb(0xFAF9F5)
-    static let background = dynamic(paper, nearBlack)
+    static let background = dynamic(TossWindowSurface.paperWhite, nearBlack)
     static let ink = dynamic(nearBlack, paper)
     static let solidControlFill = dynamic(nearBlack, paper)
-    static let solidControlInk = background
+    static let solidControlInk = dynamic(paper, nearBlack)
     static let secondaryControlFill = dynamic(paper, rgb(0x0D0D0C))
     static let muted = dynamic(rgb(0x65645F), rgb(0xA3A19A))
     // Hairline one step darker than on the old paper, so it keeps the same contrast (1.2:1).
@@ -172,6 +171,10 @@ enum SettingsStyle {
         window.backgroundColor = background
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
+    }
+
+    static func applyLightWindowBackground(in window: NSWindow) {
+        window.backgroundColor = dynamic(TossWindowSurface.paperWhite, window.backgroundColor)
     }
 
     static func applyAlertBackground(to alert: NSAlert) {
