@@ -143,8 +143,9 @@ enum SettingsStyle {
     }
     static let paper = TossWindowSurface.paperWhite
     static let nearBlack = rgb(0x060606)
-    // Raised light surfaces for keycaps and switch knobs on paper.
+    // Raised light tone for the switch knob.
     static let raised = rgb(0xFAF9F5)
+    static let lightButtonWhite = rgb(0xFFFFFF)
     static let background = dynamic(paper, nearBlack)
     static let ink = dynamic(nearBlack, paper)
     static let solidControlFill = dynamic(nearBlack, paper)
@@ -152,7 +153,7 @@ enum SettingsStyle {
     static let secondaryControlFill = dynamic(paper, rgb(0x0D0D0C))
     static let muted = dynamic(rgb(0x65645F), rgb(0xA3A19A))
     static let line = dynamic(rgb(0xDCDAD2), rgb(0x2A2926))
-    static let key = dynamic(raised, rgb(0x1E1E1C))
+    static let key = dynamic(lightButtonWhite, rgb(0x1E1E1C))
     static let keyEdge = dynamic(nearBlack.withAlphaComponent(0.12), rgb(0xFFFFFF, alpha: 0.10))
     static let knobOff = dynamic(raised, rgb(0x8A8882))
     static let ok = dynamic(rgb(0x2E9E5B), rgb(0x3CC273))
@@ -275,7 +276,6 @@ private final class TossAlertBackground: NSView {
 // Pill button from the website: ghost (secondary), filled (primary), or quiet (underlined text).
 final class SettingsPill: NSButton {
     enum Kind { case ghost, filled, quiet }
-    private static let lightCompactSecondaryFill = SettingsStyle.rgb(0xFFFFFF)
     private static let lightCompactPrimaryFill = SettingsStyle.rgb(0xF2F0EB)
 
     var kind: Kind = .ghost { didSet { needsDisplay = true; updateGlass() } }
@@ -309,7 +309,7 @@ final class SettingsPill: NSButton {
     }
     private var pillFill: NSColor {
         if usesLightCompactPalette {
-            return kind == .filled ? Self.lightCompactPrimaryFill : Self.lightCompactSecondaryFill
+            return kind == .filled ? Self.lightCompactPrimaryFill : SettingsStyle.lightButtonWhite
         }
         return kind == .filled ? SettingsStyle.solidControlFill : SettingsStyle.secondaryControlFill
     }
