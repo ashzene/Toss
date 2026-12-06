@@ -272,9 +272,12 @@ private final class TossAlertBackground: NSView {
     }
 }
 
-// Pill button from the website: ghost (thin outline), filled (ink), or quiet (underlined text).
+// Pill button from the website: ghost (secondary), filled (primary), or quiet (underlined text).
 final class SettingsPill: NSButton {
     enum Kind { case ghost, filled, quiet }
+    private static let lightCompactSecondaryFill = SettingsStyle.rgb(0xFFFFFF)
+    private static let lightCompactPrimaryFill = SettingsStyle.rgb(0xF2F0EB)
+
     var kind: Kind = .ghost { didSet { needsDisplay = true; updateGlass() } }
     private var compact = false
     private var stylingTitle = false
@@ -301,6 +304,22 @@ final class SettingsPill: NSButton {
         if #available(macOS 26.0, *) { return kind != .quiet }
         return false
     }
+    private var usesLightCompactPalette: Bool {
+        compact && kind != .quiet && effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
+    }
+    private var pillFill: NSColor {
+        if usesLightCompactPalette {
+            return kind == .filled ? Self.lightCompactPrimaryFill : Self.lightCompactSecondaryFill
+        }
+        return kind == .filled ? SettingsStyle.solidControlFill : SettingsStyle.secondaryControlFill
+    }
+    private var pillTextColor: NSColor {
+        switch kind {
+        case .quiet: return SettingsStyle.muted
+        case .filled: return usesLightCompactPalette ? SettingsStyle.ink : SettingsStyle.solidControlInk
+        case .ghost: return SettingsStyle.ink
+        }
+    }
     private func updateGlass() {
         guard #available(macOS 26.0, *) else { return }
         isBordered = usesNativeGlass
@@ -310,7 +329,7 @@ final class SettingsPill: NSButton {
         borderShape = .capsule
         controlSize = compact ? .small : .regular
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            bezelColor = (kind == .filled ? SettingsStyle.solidControlFill : SettingsStyle.secondaryControlFill).usingColorSpace(.sRGB)
+            bezelColor = pillFill.usingColorSpace(.sRGB)
         }
         tintProminence = kind == .filled ? .primary : .secondary
         font = textFont
@@ -323,7 +342,7 @@ final class SettingsPill: NSButton {
         // Resolve colors here so AppKit's cached glass label also updates when
         // this window changes appearance without changing the system theme.
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let color = kind == .filled ? SettingsStyle.solidControlInk : SettingsStyle.ink
+            let color = pillTextColor
             attributedTitle = NSAttributedString(string: title, attributes: [
                 .font: textFont, .foregroundColor: color.usingColorSpace(.sRGB) ?? color
             ])
@@ -354,29 +373,30 @@ final class SettingsPill: NSButton {
         NSGraphicsContext.current?.cgContext.setAlpha(!isEnabled ? 0.4 : (isHighlighted ? 0.6 : 1))
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let pill = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
-        var color = SettingsStyle.ink
         switch kind {
         case .filled:
-            SettingsStyle.solidControlFill.setFill()
+            pillFill.setFill()
             pill.fill()
-            color = SettingsStyle.solidControlInk
         case .ghost:
+            if usesLightCompactPalette {
+                pillFill.setFill()
+                pill.fill()
+            }
             SettingsStyle.line.setStroke()
             pill.lineWidth = 1
             pill.stroke()
         case .quiet:
-            color = SettingsStyle.muted
+            break
         }
-        drawTitle(in: bounds, color: color)
+        drawTitle(in: bounds)
     }
-    fileprivate func drawTitle(in rect: NSRect, color: NSColor? = nil) {
+    private func drawTitle(in rect: NSRect) {
         var attributes: [NSAttributedString.Key: Any] = [.font: textFont]
         if kind == .quiet {
             attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
             attributes[.underlineColor] = SettingsStyle.line
         }
-        let color = color ?? (kind == .filled ? SettingsStyle.solidControlInk : kind == .quiet ? SettingsStyle.muted : SettingsStyle.ink)
-        attributes[.foregroundColor] = color
+        attributes[.foregroundColor] = pillTextColor
         let size = (title as NSString).size(withAttributes: attributes)
         (title as NSString).draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
                                  withAttributes: attributes)
