@@ -403,6 +403,54 @@ final class SettingsPill: NSButton {
     }
 }
 
+private final class SettingsPopUpButtonCell: NSPopUpButtonCell {
+    private static let lightFill = SettingsStyle.rgb(0xEDECEA)
+    private static let lightPressedFill = SettingsStyle.rgb(0xE2E1DF)
+
+    override func drawBezel(withFrame frame: NSRect, in controlView: NSView) {
+        guard controlView.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua else {
+            super.drawBezel(withFrame: frame, in: controlView)
+            return
+        }
+
+        (isHighlighted ? Self.lightPressedFill : Self.lightFill).setFill()
+        NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6).fill()
+
+        // AppKit draws both chevrons with the bezel, separate from the selected title.
+        let x = frame.maxX - 14
+        let y = frame.midY
+        let chevrons = NSBezierPath()
+        chevrons.move(to: NSPoint(x: x - 2.5, y: y - 2.25))
+        chevrons.line(to: NSPoint(x: x, y: y - 4.75))
+        chevrons.line(to: NSPoint(x: x + 2.5, y: y - 2.25))
+        chevrons.move(to: NSPoint(x: x - 2.5, y: y + 2.25))
+        chevrons.line(to: NSPoint(x: x, y: y + 4.75))
+        chevrons.line(to: NSPoint(x: x + 2.5, y: y + 2.25))
+        chevrons.lineCapStyle = .round
+        chevrons.lineJoinStyle = .round
+        chevrons.lineWidth = 1.4
+        (isEnabled ? NSColor.labelColor : NSColor.disabledControlTextColor).setStroke()
+        chevrons.stroke()
+    }
+}
+
+final class SettingsPopUpButton: NSPopUpButton {
+    init(titles: [String], selection: Int) {
+        super.init(frame: .zero, pullsDown: false)
+        cell = SettingsPopUpButtonCell(textCell: "", pullsDown: false)
+        font = SettingsStyle.sans(13)
+        addItems(withTitles: titles)
+        selectItem(at: selection)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
 // The system Toggle owns the transparent lens and all input handling.
 // Toss's original small ink switch covers it only while it is at rest.
 @MainActor

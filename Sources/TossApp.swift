@@ -820,10 +820,8 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func appearanceMenu() -> NSPopUpButton {
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-        popup.font = SettingsStyle.sans(13)
-        popup.addItems(withTitles: AppAppearance.allCases.map(\.title))
-        popup.selectItem(at: AppAppearance.allCases.firstIndex(of: AppAppearance.choice) ?? 0)
+        let popup = SettingsPopUpButton(titles: AppAppearance.allCases.map(\.title),
+            selection: AppAppearance.allCases.firstIndex(of: AppAppearance.choice) ?? 0)
         popup.target = self
         popup.action = #selector(appearanceChosen(_:))
         popup.setAccessibilityLabel(L("Appearance", "外观"))
@@ -853,10 +851,9 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     // Settings → Language: Follow System (default) and every AppLanguage. Each choice is named in its own
     // language so it can be found whatever the current one is.
     private func languageMenu() -> NSPopUpButton {
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-        popup.font = SettingsStyle.sans(13)
-        popup.addItems(withTitles: AppLanguage.allCases.map { $0 == .system ? L("Follow System", "跟随系统") : $0.nativeName })
-        popup.selectItem(at: AppLanguage.allCases.firstIndex(of: AppLanguage.choice) ?? 0)
+        let titles = AppLanguage.allCases.map { $0 == .system ? L("Follow System", "跟随系统") : $0.nativeName }
+        let popup = SettingsPopUpButton(titles: titles,
+            selection: AppLanguage.allCases.firstIndex(of: AppLanguage.choice) ?? 0)
         popup.target = self
         popup.action = #selector(languageChosen(_:))
         popup.setAccessibilityLabel(L("Language", "语言"))
