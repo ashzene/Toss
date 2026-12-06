@@ -276,7 +276,6 @@ private final class TossAlertBackground: NSView {
 // Pill button from the website: ghost (secondary), filled (primary), or quiet (underlined text).
 final class SettingsPill: NSButton {
     enum Kind { case ghost, filled, quiet }
-    private static let lightCompactPrimaryFill = SettingsStyle.rgb(0xF2F0EB)
 
     var kind: Kind = .ghost { didSet { needsDisplay = true; updateGlass() } }
     private var compact = false
@@ -304,19 +303,17 @@ final class SettingsPill: NSButton {
         if #available(macOS 26.0, *) { return kind != .quiet }
         return false
     }
-    private var usesLightCompactPalette: Bool {
-        compact && kind != .quiet && effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
+    private var usesLightWhitePalette: Bool {
+        kind != .quiet && effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
     }
     private var pillFill: NSColor {
-        if usesLightCompactPalette {
-            return kind == .filled ? Self.lightCompactPrimaryFill : SettingsStyle.lightButtonWhite
-        }
+        if usesLightWhitePalette { return SettingsStyle.lightButtonWhite }
         return kind == .filled ? SettingsStyle.solidControlFill : SettingsStyle.secondaryControlFill
     }
     private var pillTextColor: NSColor {
         switch kind {
         case .quiet: return SettingsStyle.muted
-        case .filled: return usesLightCompactPalette ? SettingsStyle.ink : SettingsStyle.solidControlInk
+        case .filled: return usesLightWhitePalette ? SettingsStyle.ink : SettingsStyle.solidControlInk
         case .ghost: return SettingsStyle.ink
         }
     }
@@ -378,7 +375,7 @@ final class SettingsPill: NSButton {
             pillFill.setFill()
             pill.fill()
         case .ghost:
-            if usesLightCompactPalette {
+            if usesLightWhitePalette {
                 pillFill.setFill()
                 pill.fill()
             }
