@@ -141,18 +141,16 @@ enum SettingsStyle {
     static func dynamic(_ light: NSColor, _ dark: NSColor) -> NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
     }
-    // The existing paper tone for controls and dark-mode foregrounds.
-    static let paper = rgb(0xF0EEE6)
+    static let paper = TossWindowSurface.paperWhite
     static let nearBlack = rgb(0x060606)
     // Raised light surfaces for keycaps and switch knobs on paper.
     static let raised = rgb(0xFAF9F5)
-    static let background = dynamic(TossWindowSurface.paperWhite, nearBlack)
+    static let background = dynamic(paper, nearBlack)
     static let ink = dynamic(nearBlack, paper)
     static let solidControlFill = dynamic(nearBlack, paper)
-    static let solidControlInk = dynamic(paper, nearBlack)
+    static let solidControlInk = background
     static let secondaryControlFill = dynamic(paper, rgb(0x0D0D0C))
     static let muted = dynamic(rgb(0x65645F), rgb(0xA3A19A))
-    // Hairline one step darker than on the old paper, so it keeps the same contrast (1.2:1).
     static let line = dynamic(rgb(0xDCDAD2), rgb(0x2A2926))
     static let key = dynamic(raised, rgb(0x1E1E1C))
     static let keyEdge = dynamic(nearBlack.withAlphaComponent(0.12), rgb(0xFFFFFF, alpha: 0.10))
