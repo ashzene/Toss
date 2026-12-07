@@ -17,6 +17,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     private var lastConnectionFailure: String?
     private var toggleItem: NSMenuItem!
     private var settingsWindow: NSWindow?
+    private weak var aboutWindow: NSWindow?
     private var windowToggle: NSButton?
     private var loginToggle: SettingsSwitch?
     private var toastToggle: SettingsSwitch?
@@ -324,6 +325,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             L("This test build is not notarized by Apple. It needs to remove its download quarantine flag so the bundled runtime can run. This applies only to Toss.\nIf administrator access is needed, macOS will ask for your Mac password.", "这个测试版没有经过 Apple 公证，需要去掉下载时加上的隔离标记，里面的运行环境才能启动。只影响 Toss。\n如果需要管理员权限，macOS 会让你输入 Mac 密码。")
         alert.addButton(withTitle: fromImage ? L("Install and Open", "安装并打开") : L("Continue", "继续"))
         alert.addButton(withTitle: L("Quit", "退出"))
+        alert.window.appearance = AppAppearance.choice.appearance
         SettingsStyle.applyAlertBackground(to: alert)
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { NSApp.terminate(nil); return true }
@@ -818,10 +820,8 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func appearanceMenu() -> NSPopUpButton {
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-        popup.font = SettingsStyle.sans(13)
-        popup.addItems(withTitles: AppAppearance.allCases.map(\.title))
-        popup.selectItem(at: AppAppearance.allCases.firstIndex(of: AppAppearance.choice) ?? 0)
+        let popup = SettingsPopUpButton(titles: AppAppearance.allCases.map(\.title),
+            selection: AppAppearance.allCases.firstIndex(of: AppAppearance.choice) ?? 0)
         popup.target = self
         popup.action = #selector(appearanceChosen(_:))
         popup.setAccessibilityLabel(L("Appearance", "外观"))
@@ -839,16 +839,21 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
                 animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         }
         diagnosticWindow?.appearance = choice.appearance
+        onboarding?.window.appearance = choice.appearance
+        aboutWindow?.appearance = choice.appearance
+        setupPrompt?.window.appearance = choice.appearance
+        uninstallSheet?.window?.appearance = choice.appearance
         menuStatus?.applyAppearance(choice)
+        captureAnimation.applyAppearance(choice)
+        logExportNotice.applyAppearance(choice)
     }
 
     // Settings → Language: Follow System (default) and every AppLanguage. Each choice is named in its own
     // language so it can be found whatever the current one is.
     private func languageMenu() -> NSPopUpButton {
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-        popup.font = SettingsStyle.sans(13)
-        popup.addItems(withTitles: AppLanguage.allCases.map { $0 == .system ? L("Follow System", "跟随系统") : $0.nativeName })
-        popup.selectItem(at: AppLanguage.allCases.firstIndex(of: AppLanguage.choice) ?? 0)
+        let titles = AppLanguage.allCases.map { $0 == .system ? L("Follow System", "跟随系统") : $0.nativeName }
+        let popup = SettingsPopUpButton(titles: titles,
+            selection: AppLanguage.allCases.firstIndex(of: AppLanguage.choice) ?? 0)
         popup.target = self
         popup.action = #selector(languageChosen(_:))
         popup.setAccessibilityLabel(L("Language", "语言"))
@@ -1123,11 +1128,20 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showAbout() {
+        let existingWindows = aboutWindow == nil ? Set(NSApp.windows) : []
         if let tag = Bundle.main.object(forInfoDictionaryKey: "TossReleaseTag") as? String {
             NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: tag])
         } else {
             NSApp.orderFrontStandardAboutPanel(nil)
         }
+        // AppKit owns the panel, including its localized version and bundle metadata.
+        if aboutWindow == nil, let panel = NSApp.windows.first(where: {
+            $0 is NSPanel && $0.isVisible && !existingWindows.contains($0)
+        }) {
+            SettingsStyle.applyLightWindowBackground(in: panel)
+            aboutWindow = panel
+        }
+        aboutWindow?.appearance = AppAppearance.choice.appearance
         NSApp.activate()
     }
 
@@ -1724,6 +1738,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = SetupWizard.title(for: result.code)
         alert.informativeText = SetupWizard.message(for: result)
         alert.addButton(withTitle: L("OK", "好"))
+        alert.window.appearance = window.appearance
         SettingsStyle.applyAlertBackground(to: alert)
         setupPrompt = alert
         alert.beginSheetModal(for: window) { [weak self] _ in
@@ -3842,6 +3857,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.messageText = title; alert.informativeText = text
         alert.addButton(withTitle: L("OK", "好"))
+        alert.window.appearance = AppAppearance.choice.appearance
         SettingsStyle.applyAlertBackground(to: alert)
         alert.runModal()
     }
@@ -3851,6 +3867,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         // only; Cancel below leaves the running setup and all settings intact.
         if let prompt = setupPrompt { window.endSheet(prompt.window); setupPrompt = nil }
         let sheet = UninstallSheet()
+        sheet.window?.appearance = window.appearance
         uninstallSheet = sheet
         sheet.onDecision = { [weak self] confirmed in
             guard let self else { return }

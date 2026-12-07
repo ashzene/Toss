@@ -31,7 +31,8 @@ contents = installer / 'Contents'; (contents / 'MacOS').mkdir(parents=True)
 resources = contents / 'Resources'; resources.mkdir()
 subprocess.run(['xcrun', 'swiftc', '-parse-as-library', '-swift-version', '5', '-O',
     '-target', 'arm64-apple-macosx14.0', *(['-D', 'INSTALLER_QA'] if args.qa else []),
-    str(root / 'Sources/Language.swift'), *map(str, sorted((root / 'Installer').glob('*.swift'))),
+    str(root / 'Sources/Language.swift'), str(root / 'Sources/TossWindowSurface.swift'),
+    *map(str, sorted((root / 'Installer').glob('*.swift'))),
     '-o', str(contents / 'MacOS/Installer')], check=True)
 metadata = {'CFBundleIdentifier': 'io.github.ashzene.toss.installer' + ('.qa' if args.qa else ''),
     'CFBundleExecutable': 'Installer', 'CFBundleName': 'Toss Installer', 'CFBundleDisplayName': 'Toss Installer',
@@ -48,8 +49,7 @@ shutil.copyfile(app / 'Contents/Resources/Toss.icns', resources / 'Toss.icns')
 shutil.copyfile(root / 'User Guide.txt', resources / 'User Guide.txt')
 shutil.copyfile(root / 'Assets/DmgWindow/User Guide.zh-Hans.txt', resources / 'User Guide.zh-Hans.txt')
 shutil.copytree(root / 'Assets/Localization', resources / 'Localization')
-for name, target in [('background.tiff', 'background.tiff'), ('guide.icns', 'Guide.icns')]:
-    shutil.copyfile(root / 'Assets/DmgWindow' / name, resources / target)
+shutil.copyfile(root / 'Assets/DmgWindow/guide.icns', resources / 'Guide.icns')
 subprocess.run(['codesign', '--force', '--sign', args.identity, str(installer)], check=True)
 subprocess.run(['codesign', '--verify', '--deep', '--strict', str(installer)], check=True)
 if not args.no_dmg:

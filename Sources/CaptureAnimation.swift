@@ -393,6 +393,12 @@ final class CaptureAnimation {
     // faded or as soon as the next toast takes its place.
     private var detachedToast: (panel: CaptureFeedbackPanel, view: CaptureFeedbackView)?
 
+    func applyAppearance(_ choice: AppAppearance) {
+        let appearance = choice.appearance
+        panel?.appearance = appearance
+        detachedToast?.panel.appearance = appearance
+    }
+
     // A queued press starts while the previous ✓ toast is still holding: let that toast finish
     // its hold and fade on its own instead of being cut by the new press's begin().
     func detachToast() {
@@ -849,6 +855,7 @@ final class CaptureAnimation {
         panel?.orderOut(nil)
         let frame = CaptureCardLayout.panelFrame(in: screen.visibleFrame)
         let panel = takePanel(&spareToast, frame: frame, allSpaces: true)
+        panel.appearance = AppAppearance.choice.appearance
         let view = CaptureFeedbackView(frame: NSRect(origin: .zero, size: frame.size), scale: screen.backingScaleFactor)
         panel.contentView = view
         self.panel = panel; feedback = view; transferNoticeShowing = true
@@ -876,6 +883,7 @@ final class CaptureAnimation {
         guard let screen = toastScreen ?? NSScreen.main else { return false }
         let frame = CaptureCardLayout.panelFrame(in: screen.visibleFrame)
         let panel = takePanel(&spareToast, frame: frame, allSpaces: true)
+        panel.appearance = AppAppearance.choice.appearance
         let view = CaptureFeedbackView(frame: NSRect(origin: .zero, size: frame.size), scale: screen.backingScaleFactor)
         panel.contentView = view
         self.panel = panel
