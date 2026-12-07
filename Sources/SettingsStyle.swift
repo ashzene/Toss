@@ -59,7 +59,7 @@ enum SettingsAppearanceTransition {
         oldAppearance.performAsCurrentDrawingAppearance {
             content.cacheDisplay(in: frame, to: bitmap)
         }
-        var background: CGColor = SettingsStyle.paper.cgColor
+        var background: CGColor = TossWindowSurface.paperWhite.cgColor
         oldAppearance.performAsCurrentDrawingAppearance { background = SettingsStyle.background.cgColor }
         guard let snapshot = bitmap.cgImage,
               let image = composite(snapshot, background: background,
@@ -141,21 +141,19 @@ enum SettingsStyle {
     static func dynamic(_ light: NSColor, _ dark: NSColor) -> NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
     }
-    // Toss paper, the light surface of every Toss window, popover and toast (Ashley 2026-10-29:
-    // 「白色界面全部换成之前那个黄黄的」, F0EEE6, the card tone of her reference (10-29)).
-    static let paper = rgb(0xF0EEE6)
+    static let paper = TossWindowSurface.paperWhite
     static let nearBlack = rgb(0x060606)
-    // Raised light surfaces for keycaps and switch knobs on paper.
+    // Raised light tone for the switch knob.
     static let raised = rgb(0xFAF9F5)
+    static let lightButtonWhite = rgb(0xFFFFFF)
     static let background = dynamic(paper, nearBlack)
     static let ink = dynamic(nearBlack, paper)
     static let solidControlFill = dynamic(nearBlack, paper)
     static let solidControlInk = background
     static let secondaryControlFill = dynamic(paper, rgb(0x0D0D0C))
     static let muted = dynamic(rgb(0x65645F), rgb(0xA3A19A))
-    // Hairline one step darker than on the old paper, so it keeps the same contrast (1.2:1).
     static let line = dynamic(rgb(0xDCDAD2), rgb(0x2A2926))
-    static let key = dynamic(raised, rgb(0x1E1E1C))
+    static let key = dynamic(lightButtonWhite, rgb(0x1E1E1C))
     static let keyEdge = dynamic(nearBlack.withAlphaComponent(0.12), rgb(0xFFFFFF, alpha: 0.10))
     static let knobOff = dynamic(raised, rgb(0x8A8882))
     static let ok = dynamic(rgb(0x2E9E5B), rgb(0x3CC273))
@@ -172,6 +170,10 @@ enum SettingsStyle {
         window.backgroundColor = background
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
+    }
+
+    static func applyLightWindowBackground(in window: NSWindow) {
+        window.backgroundColor = dynamic(TossWindowSurface.paperWhite, window.backgroundColor)
     }
 
     static func applyAlertBackground(to alert: NSAlert) {
@@ -271,9 +273,10 @@ private final class TossAlertBackground: NSView {
     }
 }
 
-// Pill button from the website: ghost (thin outline), filled (ink), or quiet (underlined text).
+// Pill button from the website: ghost (secondary), filled (primary), or quiet (underlined text).
 final class SettingsPill: NSButton {
     enum Kind { case ghost, filled, quiet }
+
     var kind: Kind = .ghost { didSet { needsDisplay = true; updateGlass() } }
     private var compact = false
     private var stylingTitle = false
@@ -300,6 +303,20 @@ final class SettingsPill: NSButton {
         if #available(macOS 26.0, *) { return kind != .quiet }
         return false
     }
+    private var usesLightWhitePalette: Bool {
+        kind != .quiet && effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
+    }
+    private var pillFill: NSColor {
+        if usesLightWhitePalette { return SettingsStyle.lightButtonWhite }
+        return kind == .filled ? SettingsStyle.solidControlFill : SettingsStyle.secondaryControlFill
+    }
+    private var pillTextColor: NSColor {
+        switch kind {
+        case .quiet: return SettingsStyle.muted
+        case .filled: return usesLightWhitePalette ? SettingsStyle.ink : SettingsStyle.solidControlInk
+        case .ghost: return SettingsStyle.ink
+        }
+    }
     private func updateGlass() {
         guard #available(macOS 26.0, *) else { return }
         isBordered = usesNativeGlass
@@ -309,7 +326,7 @@ final class SettingsPill: NSButton {
         borderShape = .capsule
         controlSize = compact ? .small : .regular
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            bezelColor = (kind == .filled ? SettingsStyle.solidControlFill : SettingsStyle.secondaryControlFill).usingColorSpace(.sRGB)
+            bezelColor = pillFill.usingColorSpace(.sRGB)
         }
         tintProminence = kind == .filled ? .primary : .secondary
         font = textFont
@@ -322,7 +339,7 @@ final class SettingsPill: NSButton {
         // Resolve colors here so AppKit's cached glass label also updates when
         // this window changes appearance without changing the system theme.
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let color = kind == .filled ? SettingsStyle.solidControlInk : SettingsStyle.ink
+            let color = pillTextColor
             attributedTitle = NSAttributedString(string: title, attributes: [
                 .font: textFont, .foregroundColor: color.usingColorSpace(.sRGB) ?? color
             ])
@@ -353,32 +370,81 @@ final class SettingsPill: NSButton {
         NSGraphicsContext.current?.cgContext.setAlpha(!isEnabled ? 0.4 : (isHighlighted ? 0.6 : 1))
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let pill = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
-        var color = SettingsStyle.ink
         switch kind {
         case .filled:
-            SettingsStyle.solidControlFill.setFill()
+            pillFill.setFill()
             pill.fill()
-            color = SettingsStyle.solidControlInk
         case .ghost:
+            if usesLightWhitePalette {
+                pillFill.setFill()
+                pill.fill()
+            }
             SettingsStyle.line.setStroke()
             pill.lineWidth = 1
             pill.stroke()
         case .quiet:
-            color = SettingsStyle.muted
+            break
         }
-        drawTitle(in: bounds, color: color)
+        drawTitle(in: bounds)
     }
-    fileprivate func drawTitle(in rect: NSRect, color: NSColor? = nil) {
+    private func drawTitle(in rect: NSRect) {
         var attributes: [NSAttributedString.Key: Any] = [.font: textFont]
         if kind == .quiet {
             attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
             attributes[.underlineColor] = SettingsStyle.line
         }
-        let color = color ?? (kind == .filled ? SettingsStyle.solidControlInk : kind == .quiet ? SettingsStyle.muted : SettingsStyle.ink)
-        attributes[.foregroundColor] = color
+        attributes[.foregroundColor] = pillTextColor
         let size = (title as NSString).size(withAttributes: attributes)
         (title as NSString).draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
                                  withAttributes: attributes)
+    }
+}
+
+private final class SettingsPopUpButtonCell: NSPopUpButtonCell {
+    private static let lightFill = SettingsStyle.rgb(0xEDECEA)
+    private static let lightPressedFill = SettingsStyle.rgb(0xE2E1DF)
+
+    override func drawBezel(withFrame frame: NSRect, in controlView: NSView) {
+        guard controlView.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua else {
+            super.drawBezel(withFrame: frame, in: controlView)
+            return
+        }
+
+        (isHighlighted ? Self.lightPressedFill : Self.lightFill).setFill()
+        NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6).fill()
+
+        // AppKit draws both chevrons with the bezel, separate from the selected title.
+        let x = frame.maxX - 14
+        let y = frame.midY
+        let chevrons = NSBezierPath()
+        chevrons.move(to: NSPoint(x: x - 2.5, y: y - 2.25))
+        chevrons.line(to: NSPoint(x: x, y: y - 4.75))
+        chevrons.line(to: NSPoint(x: x + 2.5, y: y - 2.25))
+        chevrons.move(to: NSPoint(x: x - 2.5, y: y + 2.25))
+        chevrons.line(to: NSPoint(x: x, y: y + 4.75))
+        chevrons.line(to: NSPoint(x: x + 2.5, y: y + 2.25))
+        chevrons.lineCapStyle = .round
+        chevrons.lineJoinStyle = .round
+        chevrons.lineWidth = 1.4
+        (isEnabled ? NSColor.labelColor : NSColor.disabledControlTextColor).setStroke()
+        chevrons.stroke()
+    }
+}
+
+final class SettingsPopUpButton: NSPopUpButton {
+    init(titles: [String], selection: Int) {
+        super.init(frame: .zero, pullsDown: false)
+        cell = SettingsPopUpButtonCell(textCell: "", pullsDown: false)
+        font = SettingsStyle.sans(13)
+        addItems(withTitles: titles)
+        selectItem(at: selection)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 }
 

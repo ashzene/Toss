@@ -7,6 +7,10 @@ final class LogExportNotice {
     private var panel: NSPanel?
     private var dismissal: DispatchWorkItem?
 
+    func applyAppearance(_ choice: AppAppearance) {
+        panel?.appearance = choice.appearance
+    }
+
     func show(success: Bool) {
         dismissal?.cancel()
         panel?.orderOut(nil)
@@ -20,6 +24,7 @@ final class LogExportNotice {
                            width: size.width, height: size.height)
         let panel = NoticePanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                                 backing: .buffered, defer: false)
+        panel.appearance = AppAppearance.choice.appearance
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -81,6 +86,11 @@ final class LogExportNotice {
             setAccessibilityLabel(title)
         }
         required init?(coder: NSCoder) { nil }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            needsDisplay = true
+        }
 
         override func draw(_ dirtyRect: NSRect) {
             let margin = CaptureCardLayout.shadowMargin

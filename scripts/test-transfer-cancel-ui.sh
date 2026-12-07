@@ -19,6 +19,6 @@ cat > "$test_app/Contents/Info.plist" <<'PLIST'
 PLIST
 xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 \
     -framework AppKit -framework QuartzCore -framework CoreText -framework ImageIO -framework ScreenCaptureKit \
-    Sources/Language.swift Sources/SettingsStyle.swift Sources/CaptureAnimation.swift Sources/AttachmentSighting.swift \
+    Sources/Language.swift Sources/TossWindowSurface.swift Sources/SettingsStyle.swift Sources/CaptureAnimation.swift Sources/AttachmentSighting.swift \
     Tests/TransferCancelUITests.swift -o "$test_app/Contents/MacOS/TossTransferPreview"
 "$test_app/Contents/MacOS/TossTransferPreview" "$@"

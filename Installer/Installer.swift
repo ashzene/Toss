@@ -18,6 +18,70 @@ enum InstallerCopy {
     }
 }
 
+private enum InstallerStyle {
+    static func background(dark: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            isLight(appearance) ? TossWindowSurface.paperWhite : dark
+        }
+    }
+
+    static func isLight(_ appearance: NSAppearance) -> Bool {
+        appearance.bestMatch(from: [.aqua, .darkAqua]) != .darkAqua
+    }
+}
+
+@MainActor private final class InstallerWindow: NSWindow {
+    private var titlebarAppearance: NSKeyValueObservation?
+
+    convenience init(size: NSSize, styleMask: NSWindow.StyleMask) {
+        self.init(contentRect: NSRect(origin: .zero, size: size), styleMask: styleMask, backing: .buffered, defer: false)
+        titlebarAppearance = observe(\.effectiveAppearance, options: [.initial]) { window, _ in
+            MainActor.assumeIsolated {
+                // In light mode the window color extends behind the native titlebar controls.
+                let light = InstallerStyle.isLight(window.effectiveAppearance)
+                window.titlebarAppearsTransparent = light
+                window.titlebarSeparatorStyle = light ? .none : .automatic
+            }
+        }
+    }
+}
+
+@MainActor private final class InstallTrajectory: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Equal-height endpoints above the icons and a centered control point.
+        let start = NSPoint(x: 186, y: 270)
+        let tip = NSPoint(x: 534, y: 270)
+        let control = NSPoint(x: 360, y: 384)
+        let path = NSBezierPath()
+        path.move(to: start)
+        path.curve(to: tip, controlPoint: control)
+        path.lineWidth = 1.6
+        path.lineCapStyle = .round
+        // Center a dash at the apex so the pattern mirrors across the window.
+        path.setLineDash([1.2, 7], count: 2, phase: 3.45)
+        NSColor(srgbRed: 20.0 / 255, green: 20.0 / 255, blue: 19.0 / 255, alpha: 0.28).setStroke()
+        path.stroke()
+
+        let tangent = atan2(tip.y - control.y, tip.x - control.x)
+        let spread: CGFloat = .pi / 6
+        let length: CGFloat = 9
+        func tail(at angle: CGFloat) -> NSPoint {
+            NSPoint(x: tip.x - length * cos(angle), y: tip.y - length * sin(angle))
+        }
+
+        let arrow = NSBezierPath()
+        arrow.move(to: tail(at: tangent - spread))
+        arrow.line(to: tip)
+        arrow.line(to: tail(at: tangent + spread))
+        arrow.lineWidth = path.lineWidth
+        arrow.lineCapStyle = .round
+        arrow.lineJoinStyle = .round
+        arrow.stroke()
+    }
+}
+
 @MainActor final class InstallSource: NSImageView {
     var source: URL!
     weak var destinationView: NSView?
@@ -74,24 +138,18 @@ enum InstallerCopy {
         qa ? Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("QA-Installed/Toss.app") : URL(fileURLWithPath:"/Applications/Toss.app")
     }
     func applicationDidFinishLaunching(_ notification:Notification) {
-        window=NSWindow(contentRect:NSRect(x:0,y:0,width:720,height:440),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
+        window = InstallerWindow(size: NSSize(width: 720, height: 440), styleMask: [.titled, .closable, .miniaturizable])
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         let tag = Bundle.main.object(forInfoDictionaryKey: "TossReleaseTag") as? String
         window.title = "Toss \(tag ?? "Build \(build)")"
         window.isReleasedWhenClosed = false
-        window.backgroundColor=NSColor(srgbRed:0.98,green:0.976,blue:0.961,alpha:1)
+        let originalPaper = NSColor(srgbRed: 0.98, green: 0.976, blue: 0.961, alpha: 1)
+        window.backgroundColor = InstallerStyle.background(dark: originalPaper)
         window.isMovableByWindowBackground=true
         let root=window.contentView!
-        // The packaged artwork also contains fixed text. Draw just its illustration.
-        if let artwork = NSImage(contentsOf: Bundle.main.resourceURL!.appendingPathComponent("background.tiff")) {
-            let illustration = NSRect(x: 0, y: 270, width: 720, height: 112)
-            let background = NSImageView(frame: illustration.offsetBy(dx: 0, dy: -20))
-            background.image = NSImage(size: illustration.size, flipped: false) { frame in
-                artwork.draw(in: frame, from: illustration, operation: .sourceOver, fraction: 1)
-                return true
-            }
-            root.addSubview(background)
-        }
+        let trajectory = InstallTrajectory(frame: root.bounds)
+        trajectory.setAccessibilityHidden(true)
+        root.addSubview(trajectory)
         let headline = NSTextField(labelWithString: InstallerCopy.text("Drag Toss into Applications", "把 Toss 拖进应用程序"))
         headline.frame = NSRect(x: 40, y: 386, width: 640, height: 32)
         let titleFont = NSFont.systemFont(ofSize: 24, weight: .semibold)
@@ -137,10 +195,13 @@ enum InstallerCopy {
     }
     var guideWindow:NSWindow?
     @objc func showGuide(){
-        let win=NSWindow(contentRect:NSRect(x:0,y:0,width:620,height:480),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+        let win = InstallerWindow(size: NSSize(width: 620, height: 480), styleMask: [.titled, .closable, .resizable])
         win.title=InstallerCopy.text("User Guide", "使用指南");win.isReleasedWhenClosed=false
+        win.backgroundColor = InstallerStyle.background(dark: win.backgroundColor)
         let scroll=NSScrollView(frame:win.contentView!.bounds);scroll.autoresizingMask=[.width,.height];scroll.hasVerticalScroller=true
+        scroll.backgroundColor = InstallerStyle.background(dark: scroll.backgroundColor)
         let text=NSTextView(frame:scroll.bounds);text.isEditable=false;text.isVerticallyResizable=true;text.autoresizingMask=[.width]
+        text.backgroundColor = InstallerStyle.background(dark: text.backgroundColor)
         text.textContainer?.widthTracksTextView=true
         text.string=(try? String(contentsOf:Bundle.main.resourceURL!.appendingPathComponent(InstallerCopy.guideFilename()),encoding:.utf8)) ?? ""
         scroll.documentView=text;win.contentView!.addSubview(scroll);guideWindow=win;win.center();win.makeKeyAndOrderFront(nil)
