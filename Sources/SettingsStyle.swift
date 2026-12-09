@@ -143,19 +143,20 @@ enum SettingsStyle {
     }
     static let paper = TossWindowSurface.paperWhite
     static let nearBlack = rgb(0x060606)
-    // Raised light tone for the switch knob.
-    static let raised = rgb(0xFAF9F5)
-    static let lightButtonWhite = rgb(0xFFFFFF)
+    static let lightButtonFill = paper
+    static let lightButtonBorder = rgb(0xD8D3C8)
+    static let lightSwitchOnTrack = nearBlack
+    static let darkControlFill = rgb(0x191919)
     static let background = dynamic(paper, nearBlack)
     static let ink = dynamic(nearBlack, paper)
-    static let solidControlFill = dynamic(nearBlack, paper)
-    static let solidControlInk = background
-    static let secondaryControlFill = dynamic(paper, rgb(0x0D0D0C))
+    static let switchOffTrack = dynamic(rgb(0xDCDAD2), rgb(0x262626))
+    static let switchOnTrack = dynamic(lightSwitchOnTrack, paper)
+    static let switchOnKnob = dynamic(paper, nearBlack)
+    static let secondaryText = rgb(0x757575)
     static let muted = dynamic(rgb(0x65645F), rgb(0xA3A19A))
+    static let divider = dynamic(rgb(0xDCDAD2), rgb(0x242424))
     static let line = dynamic(rgb(0xDCDAD2), rgb(0x2A2926))
-    static let key = dynamic(lightButtonWhite, rgb(0x1E1E1C))
-    static let keyEdge = dynamic(nearBlack.withAlphaComponent(0.12), rgb(0xFFFFFF, alpha: 0.10))
-    static let knobOff = dynamic(raised, rgb(0x8A8882))
+    static let darkKeyFill = rgb(0x1E1E1C)
     static let ok = dynamic(rgb(0x2E9E5B), rgb(0x3CC273))
     static let accent = dynamic(rgb(0xD9622B), rgb(0xF07A43))
     // Failure mark in the toast (Ashley 2026-10-24: the ✕ is red). Muted brick red, lighter in dark mode.
@@ -165,7 +166,7 @@ enum SettingsStyle {
     static let top: CGFloat = 44
     static let bottom: CGFloat = 28
 
-    // Native glass belongs to the controls; the window uses a solid background.
+    // Toss windows use a solid Paper or Ink background.
     static func applyUnifiedWindowStyle(in window: NSWindow) {
         window.backgroundColor = background
         window.titlebarAppearsTransparent = true
@@ -228,6 +229,29 @@ enum SettingsStyle {
     static let settingsFooterGap: CGFloat = 30 // Settings: last divider → pill row
     static var guideHeight: CGFloat { pick(540, 590, 640) } // guide window, tall enough for its tallest state
 
+    static func drawLightButtonBezel(in bounds: NSRect, radius: CGFloat) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let bezel = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        lightButtonFill.setFill()
+        bezel.fill()
+        lightButtonBorder.setStroke()
+        bezel.lineWidth = 1
+        bezel.stroke()
+    }
+
+    // Draw the resting shadow for dark buttons.
+    static func fillControl(_ shape: NSBezierPath, color: NSColor) {
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.26)
+        shadow.shadowOffset = NSSize(width: 0, height: -2)
+        shadow.shadowBlurRadius = 3
+        shadow.set()
+        color.setFill()
+        shape.fill()
+    }
+
     // The family Chinese characters fall back to inside the Latin fonts above; nil keeps the
     // system's choice (PingFang SC). Ashley 2026-10-30: 「中文有没有好看一点的字体」.
     // Chinese body text in Hiragino Sans GB (冬青黑体), on every Mac (Ashley 2026-10-30, option B).
@@ -277,10 +301,9 @@ private final class TossAlertBackground: NSView {
 final class SettingsPill: NSButton {
     enum Kind { case ghost, filled, quiet }
 
-    var kind: Kind = .ghost { didSet { needsDisplay = true; updateGlass() } }
+    var kind: Kind = .ghost { didSet { needsDisplay = true } }
     private var compact = false
-    private var stylingTitle = false
-    override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true; updateGlassTitle() } }
+    override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
 
     convenience init(_ title: String, kind: Kind = .ghost, compact: Bool = true, target: AnyObject?, action: Selector?) {
         self.init(frame: .zero)
@@ -291,60 +314,10 @@ final class SettingsPill: NSButton {
         self.action = action
         isBordered = false
         setButtonType(.momentaryPushIn)
-        updateGlass()
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
     }
-    // Native glass is layer-rendered; NSButton's default can remain false in a
-    // subclass and would draw only the title, without its glass bezel.
-    override var wantsUpdateLayer: Bool { usesNativeGlass }
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
-    private var usesNativeGlass: Bool {
-        if #available(macOS 26.0, *) { return kind != .quiet }
-        return false
-    }
-    private var usesLightWhitePalette: Bool {
-        kind != .quiet && effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
-    }
-    private var pillFill: NSColor {
-        if usesLightWhitePalette { return SettingsStyle.lightButtonWhite }
-        return kind == .filled ? SettingsStyle.solidControlFill : SettingsStyle.secondaryControlFill
-    }
-    private var pillTextColor: NSColor {
-        switch kind {
-        case .quiet: return SettingsStyle.muted
-        case .filled: return usesLightWhitePalette ? SettingsStyle.ink : SettingsStyle.solidControlInk
-        case .ghost: return SettingsStyle.ink
-        }
-    }
-    private func updateGlass() {
-        guard #available(macOS 26.0, *) else { return }
-        isBordered = usesNativeGlass
-        wantsLayer = usesNativeGlass
-        guard usesNativeGlass else { return }
-        bezelStyle = .glass
-        borderShape = .capsule
-        controlSize = compact ? .small : .regular
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            bezelColor = pillFill.usingColorSpace(.sRGB)
-        }
-        tintProminence = kind == .filled ? .primary : .secondary
-        font = textFont
-        updateGlassTitle()
-    }
-    private func updateGlassTitle() {
-        guard usesNativeGlass, !stylingTitle else { return }
-        stylingTitle = true
-        defer { stylingTitle = false }
-        // Resolve colors here so AppKit's cached glass label also updates when
-        // this window changes appearance without changing the system theme.
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let color = pillTextColor
-            attributedTitle = NSAttributedString(string: title, attributes: [
-                .font: textFont, .foregroundColor: color.usingColorSpace(.sRGB) ?? color
-            ])
-        }
-    }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() {
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
@@ -358,32 +331,20 @@ final class SettingsPill: NSButton {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
-        updateGlass()
     }
     override func draw(_ dirtyRect: NSRect) {
-        if usesNativeGlass {
-            super.draw(dirtyRect)
-            return
-        }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current?.cgContext.setAlpha(!isEnabled ? 0.4 : (isHighlighted ? 0.6 : 1))
-        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let pill = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
-        switch kind {
-        case .filled:
-            pillFill.setFill()
-            pill.fill()
-        case .ghost:
-            if usesLightWhitePalette {
-                pillFill.setFill()
-                pill.fill()
+        if kind != .quiet {
+            let radius = (bounds.height - 1) / 2
+            if effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
+                let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+                let pill = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+                SettingsStyle.fillControl(pill, color: SettingsStyle.darkControlFill)
+            } else {
+                SettingsStyle.drawLightButtonBezel(in: bounds, radius: radius)
             }
-            SettingsStyle.line.setStroke()
-            pill.lineWidth = 1
-            pill.stroke()
-        case .quiet:
-            break
         }
         drawTitle(in: bounds)
     }
@@ -393,7 +354,7 @@ final class SettingsPill: NSButton {
             attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
             attributes[.underlineColor] = SettingsStyle.line
         }
-        attributes[.foregroundColor] = pillTextColor
+        attributes[.foregroundColor] = kind == .quiet ? SettingsStyle.secondaryText : SettingsStyle.ink
         let size = (title as NSString).size(withAttributes: attributes)
         (title as NSString).draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
                                  withAttributes: attributes)
@@ -453,7 +414,6 @@ final class SettingsPopUpButton: NSPopUpButton {
 @MainActor
 private final class SettingsSwitchModel: ObservableObject {
     @Published var isOn = false
-    @Published var pendingApproval = false
     @Published var isEnabled = true
     @Published var label = ""
     @Published var interacting = false
@@ -485,19 +445,16 @@ private final class SettingsSwitchModel: ObservableObject {
 
 private struct RestingSettingsSwitch: NSViewRepresentable {
     var isOn: Bool
-    var pendingApproval: Bool
     var isEnabled: Bool
     func makeNSView(context: Context) -> InkSwitchDrawing { InkSwitchDrawing() }
     func updateNSView(_ view: InkSwitchDrawing, context: Context) {
         view.isOn = isOn
-        view.pendingApproval = pendingApproval
         view.enabled = isEnabled
         view.needsDisplay = true
     }
 }
 private final class InkSwitchDrawing: NSView {
     var isOn = false
-    var pendingApproval = false
     var enabled = true
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func draw(_ dirtyRect: NSRect) {
@@ -507,16 +464,10 @@ private final class InkSwitchDrawing: NSView {
         bounds.fill()
         NSGraphicsContext.current?.cgContext.setAlpha(enabled ? 1 : 0.5)
         let track = NSRect(x: (bounds.width - 34) / 2, y: (bounds.height - 20) / 2, width: 34, height: 20)
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.26)
-        shadow.shadowOffset = NSSize(width: 0, height: -2)
-        shadow.shadowBlurRadius = 3
-        shadow.set()
-        (isOn ? (pendingApproval ? SettingsStyle.muted : SettingsStyle.solidControlFill) : SettingsStyle.line).setFill()
+        let trackColor = isOn ? SettingsStyle.switchOnTrack : SettingsStyle.switchOffTrack
+        trackColor.setFill()
         NSBezierPath(roundedRect: track, xRadius: 10, yRadius: 10).fill()
-        NSGraphicsContext.restoreGraphicsState()
-        (isOn ? SettingsStyle.solidControlInk : SettingsStyle.knobOff).setFill()
+        (isOn ? SettingsStyle.switchOnKnob : SettingsStyle.paper).setFill()
         NSBezierPath(ovalIn: NSRect(x: track.minX + (isOn ? 16 : 2), y: track.minY + 2, width: 16, height: 16)).fill()
     }
 }
@@ -529,12 +480,13 @@ private struct NativeSettingsSwitch: View {
             Toggle(model.label, isOn: Binding(get: { model.isOn }, set: { model.setFromUser($0) }))
                 .toggleStyle(.switch)
                 .labelsHidden()
-                .tint(Color(nsColor: colorScheme == .dark ? SettingsStyle.paper : SettingsStyle.nearBlack))
+                // Neutral tint keeps the native pressed glass from warming the dark track.
+                .tint(Color(nsColor: colorScheme == .dark ? NSColor.white : SettingsStyle.lightSwitchOnTrack))
                 .fixedSize()
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { nativeSize = $0 }
                 .scaleEffect(x: 34 / max(1, nativeSize.width), y: 20 / max(1, nativeSize.height))
                 .frame(width: 34, height: 20)
-            RestingSettingsSwitch(isOn: model.isOn, pendingApproval: model.pendingApproval, isEnabled: model.isEnabled)
+            RestingSettingsSwitch(isOn: model.isOn, isEnabled: model.isEnabled)
                 .frame(width: 58, height: 44)
                 .opacity(model.interacting ? 0 : 1)
                 .allowsHitTesting(false)
@@ -601,7 +553,6 @@ final class SettingsSwitch: NSControl {
     }
     var state: NSControl.StateValue = .off {
         didSet {
-            model.pendingApproval = state == .mixed
             let value = state != .off
             if model.isOn != value { model.isOn = value }
         }
@@ -651,7 +602,7 @@ final class SettingsSwitch: NSControl {
     }
 }
 
-// A native glass keycap with feedback only. It never synthesizes a key event,
+// A keycap with feedback only. It never synthesizes a key event,
 // invokes a shortcut, or sends an action through the responder chain.
 final class SettingsKeycap: NSButton {
     private let symbol: String
@@ -659,58 +610,39 @@ final class SettingsKeycap: NSButton {
         self.symbol = symbol
         super.init(frame: .zero)
         title = symbol
+        isBordered = false
         setButtonType(.momentaryPushIn)
         target = self
         action = #selector(pressed(_:))
         keyEquivalent = ""
         setAccessibilityLabel(symbol == "⌥" ? "Option" : "Shift")
-        updateGlass()
         setContentHuggingPriority(.required, for: .horizontal)
     }
     required init?(coder: NSCoder) { return nil }
     @objc private func pressed(_ sender: NSButton) { /* Visual feedback only. */ }
-    private var usesNativeGlass: Bool {
-        if #available(macOS 26.0, *) { return true }
-        return false
-    }
-    override var wantsUpdateLayer: Bool { usesNativeGlass }
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
     override var intrinsicContentSize: NSSize { NSSize(width: 28, height: 26) }
-    private func updateGlass() {
-        isBordered = usesNativeGlass
-        wantsLayer = usesNativeGlass
-        guard #available(macOS 26.0, *) else { return }
-        bezelStyle = .glass
-        borderShape = .roundedRectangle
-        controlSize = .small
-        tintProminence = .secondary
-        font = .systemFont(ofSize: 13, weight: .medium)
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            bezelColor = SettingsStyle.key.usingColorSpace(.sRGB)
-            attributedTitle = NSAttributedString(string: symbol, attributes: [
-                .font: font!, .foregroundColor: SettingsStyle.ink.usingColorSpace(.sRGB)!
-            ])
-        }
-    }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
-        updateGlass()
+    }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
     }
     override func draw(_ dirtyRect: NSRect) {
-        if usesNativeGlass { super.draw(dirtyRect); return }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current?.cgContext.setAlpha(isHighlighted ? 0.65 : 1)
-        SettingsStyle.keyEdge.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
-        let face = NSRect(x: 1, y: isFlipped ? 1 : 2, width: bounds.width - 2, height: bounds.height - 3)
-        SettingsStyle.key.setFill()
-        NSBezierPath(roundedRect: face, xRadius: 5, yRadius: 5).fill()
+        NSGraphicsContext.current?.cgContext.setAlpha(!isEnabled ? 0.4 : (isHighlighted ? 0.65 : 1))
+        if effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
+            SettingsStyle.fillControl(NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6), color: SettingsStyle.darkKeyFill)
+        } else {
+            SettingsStyle.drawLightButtonBezel(in: bounds, radius: 6)
+        }
         let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
                                                          .foregroundColor: SettingsStyle.ink]
         let size = (symbol as NSString).size(withAttributes: attributes)
-        (symbol as NSString).draw(at: NSPoint(x: face.midX - size.width / 2, y: face.midY - size.height / 2),
+        (symbol as NSString).draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2),
                                   withAttributes: attributes)
     }
 }
@@ -738,7 +670,7 @@ final class SettingsStatus: NSStackView {
         spacing = 8
         dot.setContentHuggingPriority(.required, for: .horizontal)
         label.font = SettingsStyle.sans(size)
-        label.textColor = SettingsStyle.muted
+        label.textColor = SettingsStyle.secondaryText
         addArrangedSubview(dot)
         addArrangedSubview(label)
     }
@@ -750,7 +682,7 @@ final class SettingsStatus: NSStackView {
             let line = NSMutableAttributedString(string: String(value[..<split.lowerBound]),
                 attributes: [.font: SettingsStyle.sans(size, .medium), .foregroundColor: SettingsStyle.ink])
             line.append(NSAttributedString(string: String(value[split.lowerBound...]),
-                attributes: [.font: SettingsStyle.sans(size), .foregroundColor: SettingsStyle.muted]))
+                attributes: [.font: SettingsStyle.sans(size), .foregroundColor: SettingsStyle.secondaryText]))
             label.attributedStringValue = line
         } else {
             label.stringValue = value

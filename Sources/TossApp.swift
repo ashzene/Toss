@@ -654,7 +654,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         func detail(_ string: String) -> NSTextField {
             let view = SettingsDetail(wrappingLabelWithString: string)
             view.font = SettingsStyle.sans(12.5)
-            view.textColor = SettingsStyle.muted
+            view.textColor = SettingsStyle.secondaryText
             view.stringValue = string // applies the note's line spacing now that font and colour are set
             view.preferredMaxLayoutWidth = inner - 190
             view.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -687,7 +687,7 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             view.boxType = .custom
             view.titlePosition = .noTitle
             view.borderWidth = 0
-            view.fillColor = SettingsStyle.line
+            view.fillColor = SettingsStyle.divider
             view.heightAnchor.constraint(equalToConstant: 1).isActive = true
             view.widthAnchor.constraint(equalToConstant: inner).isActive = true
             return view
@@ -726,7 +726,11 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
             return view
         }
         func keys(_ symbol: String) -> NSView {
-            hstack([SettingsKeycap(symbol), text("+", size: 12, color: SettingsStyle.muted), SettingsKeycap(symbol)], spacing: 7)
+            let plus = text("+", size: 12, color: SettingsStyle.secondaryText)
+            return hstack([SettingsKeycap(symbol), plus, SettingsKeycap(symbol)], spacing: 7)
+        }
+        func pill(_ title: String, kind: SettingsPill.Kind = .ghost, compact: Bool = true, action: Selector) -> SettingsPill {
+            SettingsPill(title, kind: kind, compact: compact, target: self, action: action)
         }
 
         // Header: serif name, one status line, the on/off pill.
@@ -736,8 +740,8 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         titles.orientation = .vertical
         titles.alignment = .leading
         titles.spacing = 8
-        let toggle = SettingsPill(SettingsStyle.shortToggle(L("Enable Shortcuts", "打开快捷键")), compact: false,
-                                  target: self, action: #selector(toggle))
+        let toggle = pill(SettingsStyle.shortToggle(L("Enable Shortcuts", "打开快捷键")), compact: false,
+                          action: #selector(toggle))
         windowToggle = toggle
         let header = hstack([titles, spacer(), toggle], spacing: 16)
         header.alignment = .bottom
@@ -757,19 +761,19 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         setupStatus = pairDetail
         let pairStatus = SettingsStatus()
         pairState = pairStatus
-        let pairButton = SettingsPill(hasPairing ? L("Check", "检查") : L("Pair", "配对"), kind: .filled, target: self, action: #selector(runSetup))
+        let pairButton = pill(hasPairing ? L("Check", "检查") : L("Pair", "配对"), kind: .filled, action: #selector(runSetup))
         setupButtons = [pairButton]
         let accessDetail = detail(L("Turn on Toss in System Settings.", "在系统设置里打开 Toss。"))
         permissionHint = accessDetail
         let accessStatus = SettingsStatus()
         accessState = accessStatus
-        let accessButtonView = SettingsPill(L("Open Settings", "打开设置"), target: self, action: #selector(requestAccessibility))
+        let accessButtonView = pill(L("Open Settings", "打开设置"), action: #selector(requestAccessibility))
         accessButton = accessButtonView
         let networkDetailView = detail("")
         networkDetail = networkDetailView
         let networkStatus = SettingsStatus()
         networkState = networkStatus
-        let networkButtonView = SettingsPill(L("Retry", "重试"), target: self, action: #selector(retryConnection))
+        let networkButtonView = pill(L("Retry", "重试"), action: #selector(retryConnection))
         networkButton = networkButtonView
         let login = SettingsSwitch(target: self, action: #selector(toggleLogin))
         login.setAccessibilityLabel(L("Launch at login", "登录时打开"))
@@ -803,9 +807,9 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         more.addItem(.separator())
         forgetMenuItem = moreItem(L("Forget This Device…", "忘记这台设备…"), #selector(forgetDevice))
         settingsMore = more
-        let footer = hstack([SettingsPill(L("Setup guide", "设置引导"), target: self, action: #selector(openOnboarding)),
-                             SettingsPill(L("Diagnostics", "诊断信息"), target: self, action: #selector(showDiagnostics)),
-                             SettingsPill(L("More…", "更多…"), target: self, action: #selector(showSettingsMore(_:))), spacer(),
+        let footer = hstack([pill(L("Setup guide", "设置引导"), action: #selector(openOnboarding)),
+                             pill(L("Diagnostics", "诊断信息"), action: #selector(showDiagnostics)),
+                             pill(L("More…", "更多…"), action: #selector(showSettingsMore(_:))), spacer(),
                              SettingsPill(L("Quit Toss", "退出 Toss"), kind: .quiet, target: self, action: #selector(quit))], spacing: 8)
         footer.widthAnchor.constraint(equalToConstant: inner).isActive = true
         place(footer, gap: 18)

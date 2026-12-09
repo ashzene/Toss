@@ -39,7 +39,7 @@ final class UninstallSheet: NSWindowController {
         titleLabel.font = SettingsStyle.serif(26)
         titleLabel.textColor = SettingsStyle.ink
         bodyLabel.font = SettingsStyle.sans(14.5)
-        bodyLabel.textColor = SettingsStyle.muted
+        bodyLabel.textColor = SettingsStyle.secondaryText
         bodyLabel.preferredMaxLayoutWidth = 388
         bodyLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         cancelButton = SettingsPill(L("Cancel", "取消"), compact: false, target: self, action: #selector(cancel))

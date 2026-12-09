@@ -1302,14 +1302,15 @@ final class CaptureFeedbackView: NSView {
     }
 
     private func refreshColors() {
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         effectiveAppearance.performAsCurrentDrawingAppearance {
             withoutActions {
                 card.backgroundColor = SettingsStyle.background.cgColor
                 card.borderColor = SettingsStyle.line.cgColor
                 title.foregroundColor = SettingsStyle.ink.cgColor
-                cancelButton.contentTintColor = SettingsStyle.muted
-                cancelButton.layer?.backgroundColor = SettingsStyle.background.cgColor
-                cancelButton.layer?.borderColor = SettingsStyle.line.cgColor
+                cancelButton.contentTintColor = isDark ? SettingsStyle.muted : SettingsStyle.nearBlack
+                cancelButton.layer?.backgroundColor = (isDark ? SettingsStyle.background : SettingsStyle.lightButtonFill).cgColor
+                cancelButton.layer?.borderColor = (isDark ? SettingsStyle.line : SettingsStyle.lightButtonBorder).cgColor
                 let colors = CaptureCardMarkColors.colors(progress: markIsProgress, success: markIsSuccess)
                 mark.strokeColor = colors.stroke.cgColor
                 mark.fillColor = colors.fill?.cgColor

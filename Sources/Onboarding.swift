@@ -648,7 +648,7 @@ final class OnboardingController: NSObject, NSWindowDelegate {
     // A Settings window row: title and grey note on the left, a control or status on the right.
     private func settingsRow(_ title: String, _ note: String, _ trailing: NSView, _ inner: CGFloat) -> NSView {
         let labels = NSStackView(views: [label(title, SettingsStyle.sans(Self.mainSize), SettingsStyle.ink),
-                                         label(note, SettingsStyle.sans(12.5), SettingsStyle.muted)])
+                                         label(note, SettingsStyle.sans(12.5), SettingsStyle.secondaryText)])
         labels.orientation = .vertical; labels.alignment = .leading; labels.spacing = SettingsStyle.noteGap
         labels.setContentCompressionResistancePriority(.required, for: .vertical)
         let spacer = NSView(); spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
@@ -691,7 +691,7 @@ final class OnboardingController: NSObject, NSWindowDelegate {
         downloadReadout = nil
         let inner = SettingsStyle.width - 2 * SettingsStyle.margin
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
-        stack.addArrangedSubview(label(copy.stepLine(flow), SettingsStyle.sans(12), SettingsStyle.muted))
+        stack.addArrangedSubview(label(copy.stepLine(flow), SettingsStyle.sans(12), SettingsStyle.secondaryText))
         stack.addArrangedSubview(gap(9))
         let segments = OnboardingSegments(total: flow.counted, filled: flow.step == .done || flow.standaloneMenuBar ? flow.counted : flow.number)
         segments.translatesAutoresizingMaskIntoConstraints = false
@@ -700,7 +700,7 @@ final class OnboardingController: NSObject, NSWindowDelegate {
         stack.addArrangedSubview(segments)
         stack.addArrangedSubview(gap(26))
         stack.addArrangedSubview(label(copy.title(flow.step), SettingsStyle.serif(26), SettingsStyle.ink, width: inner))
-        if !why.isEmpty { stack.addArrangedSubview(gap(10)); stack.addArrangedSubview(label(why, SettingsStyle.sans(14), SettingsStyle.muted, width: inner)) }
+        if !why.isEmpty { stack.addArrangedSubview(gap(10)); stack.addArrangedSubview(label(why, SettingsStyle.sans(14), SettingsStyle.secondaryText, width: inner)) }
         let steps = copy.howto(flow.step)
         if !steps.isEmpty {
             stack.addArrangedSubview(gap(22)); stack.addArrangedSubview(hairline(inner))
@@ -708,8 +708,8 @@ final class OnboardingController: NSObject, NSWindowDelegate {
                 let parts = OnboardingCopy.split(s)
                 let texts = NSStackView(views: [label(parts.main, SettingsStyle.sans(Self.mainSize), SettingsStyle.ink, width: inner - 28)])
                 texts.orientation = .vertical; texts.alignment = .leading; texts.spacing = SettingsStyle.noteGap
-                if let extra = parts.extra { texts.addArrangedSubview(label(extra, SettingsStyle.sans(12.5), SettingsStyle.muted, width: inner - 28)) }
-                let row = NSStackView(views: [label("\(i + 1)", SettingsStyle.sans(13), SettingsStyle.muted), texts])
+                if let extra = parts.extra { texts.addArrangedSubview(label(extra, SettingsStyle.sans(12.5), SettingsStyle.secondaryText, width: inner - 28)) }
+                let row = NSStackView(views: [label("\(i + 1)", SettingsStyle.sans(13), SettingsStyle.secondaryText), texts])
                 row.spacing = 12; row.alignment = .firstBaseline
                 row.edgeInsets = NSEdgeInsets(top: SettingsStyle.rowPad, left: 0, bottom: SettingsStyle.rowPad, right: 0)
                 // The grey note never sits on the divider: the row always keeps its padding.
@@ -769,7 +769,7 @@ final class OnboardingController: NSObject, NSWindowDelegate {
             let texts = NSStackView(views: [label(parts.main, SettingsStyle.sans(Self.statusSize), SettingsStyle.ink, width: inner - 22)])
             texts.orientation = .vertical; texts.alignment = .leading; texts.spacing = SettingsStyle.noteGap
             for extra in [parts.extra, sub].compactMap({ $0 }) {
-                texts.addArrangedSubview(label(extra, SettingsStyle.sans(12.5), SettingsStyle.muted, width: inner - 22))
+                texts.addArrangedSubview(label(extra, SettingsStyle.sans(12.5), SettingsStyle.secondaryText, width: inner - 22))
             }
             let row = NSStackView(views: [markView, texts]); row.spacing = 10; row.alignment = .top
             row.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: SettingsStyle.statusRoom, right: 0)
@@ -781,7 +781,7 @@ final class OnboardingController: NSObject, NSWindowDelegate {
         stack.addArrangedSubview(gap(SettingsStyle.footerGap))
         // Fixed footer slot: revealing the hint cannot move the steps or resize the window.
         if flow.step == .devmode {
-            let hint = label(developerHint.isEmpty ? " " : developerHint, SettingsStyle.sans(12.5), SettingsStyle.muted, width: inner)
+            let hint = label(developerHint.isEmpty ? " " : developerHint, SettingsStyle.sans(12.5), SettingsStyle.secondaryText, width: inner)
             hint.heightAnchor.constraint(equalToConstant: 20).isActive = true
             stack.addArrangedSubview(hint)
         }
@@ -828,13 +828,13 @@ final class OnboardingController: NSObject, NSWindowDelegate {
     static let statusSize: CGFloat = 13.5
 }
 
-// Hairline in the Settings line colour; resolves per appearance.
+// Hairline in the shared window divider colour.
 private final class OnboardingRule: NSView {
     override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { effectiveAppearance.performAsCurrentDrawingAppearance { self.layer?.backgroundColor = SettingsStyle.line.cgColor } }
+    override func updateLayer() { effectiveAppearance.performAsCurrentDrawingAppearance { self.layer?.backgroundColor = SettingsStyle.divider.cgColor } }
 }
 
-// "Step N of 8" as eight thin segments, filled ones in ink.
+// "Step N of 8" as thin segments. In Light, reached steps use ink.
 private final class OnboardingSegments: NSView {
     let total: Int, filled: Int
     init(total: Int, filled: Int) { self.total = total; self.filled = filled; super.init(frame: .zero) }
@@ -842,8 +842,9 @@ private final class OnboardingSegments: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let gap: CGFloat = 4
         let w = (bounds.width - gap * CGFloat(total - 1)) / CGFloat(total)
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         for i in 0..<total {
-            (i < filled ? SettingsStyle.ink : SettingsStyle.line).setFill()
+            (!isDark && i < filled ? SettingsStyle.ink : SettingsStyle.divider).setFill()
             NSBezierPath(roundedRect: NSRect(x: CGFloat(i) * (w + gap), y: 0, width: w, height: bounds.height), xRadius: 1, yRadius: 1).fill()
         }
     }

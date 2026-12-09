@@ -257,7 +257,7 @@ final class TossStatusPanel: NSViewController {
             line.boxType = .custom
             line.titlePosition = .noTitle
             line.borderWidth = 0
-            line.fillColor = SettingsStyle.line
+            line.fillColor = SettingsStyle.divider
             line.heightAnchor.constraint(equalToConstant: 1).isActive = true
             line.widthAnchor.constraint(equalToConstant: inner).isActive = true
             return line
@@ -278,7 +278,7 @@ final class TossStatusPanel: NSViewController {
         place(name, gap: 8)
         place(summary, gap: 8)
         note.font = SettingsStyle.sans(12.5)
-        note.textColor = SettingsStyle.muted
+        note.textColor = SettingsStyle.secondaryText
         note.preferredMaxLayoutWidth = inner
         note.setContentCompressionResistancePriority(.required, for: .vertical)
         place(note, gap: 16)
@@ -299,7 +299,7 @@ final class TossStatusPanel: NSViewController {
         receiptDetails.widthAnchor.constraint(equalToConstant: inner).isActive = true
         for field in [receiptSummary, receiptNote] {
             field.font = SettingsStyle.sans(12.5)
-            field.textColor = field === receiptSummary ? SettingsStyle.ink : SettingsStyle.muted
+            field.textColor = field === receiptSummary ? SettingsStyle.ink : SettingsStyle.secondaryText
             field.preferredMaxLayoutWidth = inner
             field.widthAnchor.constraint(equalToConstant: inner).isActive = true
             field.setContentCompressionResistancePriority(.required, for: .vertical)

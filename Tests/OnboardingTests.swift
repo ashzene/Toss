@@ -662,7 +662,7 @@ struct OnboardingTests {
                 let hints = views(content).compactMap { $0 as? NSTextField }.filter { $0.stringValue == controller.copy.developerModeHint }
                 check(hints.count == 1)
                 if let hint = hints.first {
-                    check(hint.textColor == SettingsStyle.muted)
+                    check(hint.textColor == SettingsStyle.secondaryText)
                     check(hint.bounds.height == 20)
                     check(hint.attributedStringValue.size().width <= hint.bounds.width)
                 }
