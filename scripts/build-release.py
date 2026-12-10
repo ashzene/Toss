@@ -22,7 +22,7 @@ import time
 
 from artifact_name import artifact_name, release_version
 
-VERSION, BUILD = "2.0.1", "214"
+VERSION, BUILD = "2.0.1", "215"
 DEFAULT_IDENTITY = "Toss Local Signing"
 
 project = Path(__file__).resolve().parent.parent

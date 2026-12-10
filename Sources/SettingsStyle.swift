@@ -157,8 +157,8 @@ enum SettingsStyle {
     static let divider = dynamic(rgb(0xDCDAD2), rgb(0x242424))
     static let line = dynamic(rgb(0xDCDAD2), rgb(0x2A2926))
     static let darkKeyFill = rgb(0x1E1E1C)
-    static let ok = dynamic(rgb(0x2E9E5B), rgb(0x3CC273))
-    static let accent = dynamic(rgb(0xD9622B), rgb(0xF07A43))
+    static let ok = rgb(0x2E9E5B)
+    static let accent = rgb(0xDD652D)
     // Failure mark in the toast (Ashley 2026-10-24: the ✕ is red). Muted brick red, lighter in dark mode.
     static let danger = dynamic(rgb(0xC8372D), rgb(0xEF6A5E))
     static let width: CGFloat = 540
