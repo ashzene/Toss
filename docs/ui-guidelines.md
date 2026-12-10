@@ -1,6 +1,6 @@
 # Toss 界面规范手册
 
-**适用范围**　Toss for iPhone+iPad 的 macOS 设置窗口，以及设置引导中的主操作按钮。配色和控件样式以 Toss 2.0.1（Build 214）为准，实测表保留原窗口的测量基线。尺寸单位为 macOS 点（pt）。[构建版本][build] · [设置窗口][settings]
+**适用范围**　Toss for iPhone+iPad 的 macOS 设置窗口，以及设置引导中的主操作按钮。配色和控件样式以 Toss 2.0.1（Build 215）为准，实测表保留原窗口的测量基线。尺寸单位为 macOS 点（pt）。[构建版本][build] · [设置窗口][settings]
 
 ## 配色 · Paper & Ink
 
@@ -20,8 +20,8 @@
 | 下拉菜单默认 / 按下底色 | `#EDECEA` / `#E2E1DF` | macOS 原生 |
 | 下拉菜单文字和箭头 | `#242424`（macOS 系统文字色采样） | macOS 原生 |
 | 暂停、等待等中性状态圆点 `muted` | `#65645F` | `#A3A19A` |
-| 已连接、已配对等状态 `ok` | `#2E9E5B` | `#3CC273` |
-| 连接中、未连接等状态 `accent` | `#D9622B` | `#F07A43` |
+| 已连接、已配对等状态 `ok` | `#2E9E5B` | `#2E9E5B` |
+| 连接中、未连接等状态 `accent` | `#DD652D` | `#DD652D` |
 
 窗口统一使用实色背景，透明标题栏与内容连成一面。状态圆点配合文字，文字应说清楚当前状态。页首状态有 ` · ` 分隔符时，前半段使用主文字色。配色表使用 sRGB 色值。[配色与窗口样式][palette] · [状态更新][status] · [菜单栏分隔线][popover-rule] · [引导分隔线和步骤条][guide-rule]
 
@@ -106,7 +106,7 @@ Build 214 沿用这两种尺寸。胶囊两端各为半圆，浅色描边外缘�
 
 ## 实测基准 · English / Light
 
-下表保留 Build 188 的实测基线。按可见字形、分隔线中心和控件轮廓测量，从实际窗口边缘起算。测量图中的窗口更新为 Build 214 浅色界面，沿用原图的标线与取值。[窗口测量图](drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt.png)
+下表保留 Build 188 的实测基线。按可见字形、分隔线中心和控件轮廓测量，从实际窗口边缘起算。测量图采用 Build 214 浅色窗口样式，状态点以 Build 215 配色为准，沿用原图的标线与取值。[窗口测量图](drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt.png)
 
 | 测量起止点 | Build 188 实测 |
 | --- | ---: |
@@ -127,9 +127,9 @@ Build 214 沿用这两种尺寸。胶囊两端各为半圆，浅色描边外缘�
 
 走查优先确认内容左右对齐、分隔线完整、长说明仍保留留白、控件状态可识别。用浅色和深色各复核一次，再检查英文与简中；切换语言或设备状态后，重新核对窗口高度和底部操作位置。
 
-[build]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/scripts/build-release.py#L25
+[build]: https://github.com/ashzene/Toss/blob/a62d1e4302036b65ba979f8615680cd186d3943a/scripts/build-release.py#L25
 [settings]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/TossApp.swift#L624
-[palette]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/SettingsStyle.swift#L136
+[palette]: https://github.com/ashzene/Toss/blob/a62d1e4302036b65ba979f8615680cd186d3943a/Sources/SettingsStyle.swift#L136
 [status]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/TossApp.swift#L923
 [font]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/SettingsStyle.swift#L188
 [assets]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/scripts/build-release.py#L147
