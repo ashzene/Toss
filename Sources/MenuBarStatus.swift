@@ -12,7 +12,6 @@ final class TossMenuIcon: NSView {
     static let period: Double = 0.9
     static let lineWidth: CGFloat = 1.6
     static let codexBlue = NSColor(srgbRed: 0x02 / 255.0, green: 0x85 / 255.0, blue: 0xFF / 255.0, alpha: 1)
-    static let claudeOrange = NSColor(srgbRed: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x57 / 255.0, alpha: 1)
     private let optionShape = CAShapeLayer()
     private let arrowShape = CAShapeLayer()
     private var active = false
@@ -133,7 +132,7 @@ enum TossUploadTarget {
     @MainActor var color: NSColor {
         switch self {
         case .codex: return TossMenuIcon.codexBlue
-        case .claude: return TossMenuIcon.claudeOrange
+        case .claude: return SettingsStyle.accent
         }
     }
 }

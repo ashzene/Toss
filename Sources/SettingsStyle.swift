@@ -155,12 +155,10 @@ enum SettingsStyle {
     static let secondaryText = rgb(0x757575)
     static let muted = dynamic(rgb(0x65645F), rgb(0xA3A19A))
     static let divider = dynamic(rgb(0xDCDAD2), rgb(0x242424))
-    static let line = dynamic(rgb(0xDCDAD2), rgb(0x2A2926))
-    static let darkKeyFill = rgb(0x1E1E1C)
+    static let line = dynamic(rgb(0xDCDAD2), rgb(0x262626))
     static let ok = rgb(0x2E9E5B)
     static let accent = rgb(0xDD652D)
-    // Failure mark in the toast (Ashley 2026-10-24: the ✕ is red). Muted brick red, lighter in dark mode.
-    static let danger = dynamic(rgb(0xC8372D), rgb(0xEF6A5E))
+    static let danger = rgb(0x757575)
     static let width: CGFloat = 540
     static let margin: CGFloat = 36
     static let top: CGFloat = 44
@@ -305,7 +303,8 @@ final class SettingsPill: NSButton {
     private var compact = false
     override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
 
-    convenience init(_ title: String, kind: Kind = .ghost, compact: Bool = true, target: AnyObject?, action: Selector?) {
+    convenience init(_ title: String, kind: Kind = .ghost, compact: Bool = true,
+                     target: AnyObject?, action: Selector?) {
         self.init(frame: .zero)
         self.compact = compact
         self.kind = kind
@@ -352,7 +351,7 @@ final class SettingsPill: NSButton {
         var attributes: [NSAttributedString.Key: Any] = [.font: textFont]
         if kind == .quiet {
             attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
-            attributes[.underlineColor] = SettingsStyle.line
+            attributes[.underlineColor] = SettingsStyle.divider
         }
         attributes[.foregroundColor] = kind == .quiet ? SettingsStyle.secondaryText : SettingsStyle.ink
         let size = (title as NSString).size(withAttributes: attributes)
@@ -606,6 +605,7 @@ final class SettingsSwitch: NSControl {
 // invokes a shortcut, or sends an action through the responder chain.
 final class SettingsKeycap: NSButton {
     private let symbol: String
+
     init(_ symbol: String) {
         self.symbol = symbol
         super.init(frame: .zero)
@@ -635,7 +635,7 @@ final class SettingsKeycap: NSButton {
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current?.cgContext.setAlpha(!isEnabled ? 0.4 : (isHighlighted ? 0.65 : 1))
         if effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
-            SettingsStyle.fillControl(NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6), color: SettingsStyle.darkKeyFill)
+            SettingsStyle.fillControl(NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6), color: SettingsStyle.darkControlFill)
         } else {
             SettingsStyle.drawLightButtonBezel(in: bounds, radius: 6)
         }

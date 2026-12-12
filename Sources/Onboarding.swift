@@ -693,7 +693,8 @@ final class OnboardingController: NSObject, NSWindowDelegate {
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
         stack.addArrangedSubview(label(copy.stepLine(flow), SettingsStyle.sans(12), SettingsStyle.secondaryText))
         stack.addArrangedSubview(gap(9))
-        let segments = OnboardingSegments(total: flow.counted, filled: flow.step == .done || flow.standaloneMenuBar ? flow.counted : flow.number)
+        let activeStep: Int? = flow.step == .done || flow.standaloneMenuBar ? nil : flow.number
+        let segments = OnboardingSegments(total: flow.counted, activeStep: activeStep)
         segments.translatesAutoresizingMaskIntoConstraints = false
         segments.widthAnchor.constraint(equalToConstant: inner).isActive = true
         segments.heightAnchor.constraint(equalToConstant: 2).isActive = true
@@ -834,17 +835,23 @@ private final class OnboardingRule: NSView {
     override func updateLayer() { effectiveAppearance.performAsCurrentDrawingAppearance { self.layer?.backgroundColor = SettingsStyle.divider.cgColor } }
 }
 
-// "Step N of 8" as thin segments. In Light, reached steps use ink.
+// Dark marks completed steps. Light also marks the current step.
 private final class OnboardingSegments: NSView {
-    let total: Int, filled: Int
-    init(total: Int, filled: Int) { self.total = total; self.filled = filled; super.init(frame: .zero) }
+    let total: Int
+    let activeStep: Int?
+    init(total: Int, activeStep: Int?) {
+        self.total = total
+        self.activeStep = activeStep
+        super.init(frame: .zero)
+    }
     required init?(coder: NSCoder) { return nil }
     override func draw(_ dirtyRect: NSRect) {
         let gap: CGFloat = 4
         let w = (bounds.width - gap * CGFloat(total - 1)) / CGFloat(total)
         let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let filled = activeStep.map { isDark ? $0 - 1 : $0 } ?? total
         for i in 0..<total {
-            (!isDark && i < filled ? SettingsStyle.ink : SettingsStyle.divider).setFill()
+            (i < filled ? SettingsStyle.ink : SettingsStyle.divider).setFill()
             NSBezierPath(roundedRect: NSRect(x: CGFloat(i) * (w + gap), y: 0, width: w, height: bounds.height), xRadius: 1, yRadius: 1).fill()
         }
     }

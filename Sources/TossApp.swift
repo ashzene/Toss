@@ -810,10 +810,12 @@ final class TossDelegate: NSObject, NSApplicationDelegate {
         let footer = hstack([pill(L("Setup guide", "设置引导"), action: #selector(openOnboarding)),
                              pill(L("Diagnostics", "诊断信息"), action: #selector(showDiagnostics)),
                              pill(L("More…", "更多…"), action: #selector(showSettingsMore(_:))), spacer(),
-                             SettingsPill(L("Quit Toss", "退出 Toss"), kind: .quiet, target: self, action: #selector(quit))], spacing: 8)
+                             SettingsPill(L("Quit Toss", "退出 Toss"), kind: .quiet,
+                                          target: self, action: #selector(quit))], spacing: 8)
         footer.widthAnchor.constraint(equalToConstant: inner).isActive = true
         place(footer, gap: 18)
-        place(SettingsPill(UninstallCopy.link, kind: .quiet, target: self, action: #selector(confirmUninstall)), gap: 0)
+        place(SettingsPill(UninstallCopy.link, kind: .quiet,
+                           target: self, action: #selector(confirmUninstall)), gap: 0)
 
         settingsWindow = window
         refreshPermissions()

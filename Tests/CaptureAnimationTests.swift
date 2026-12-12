@@ -425,7 +425,7 @@ import Foundation
         check(progressColors.stroke == SettingsStyle.muted && progressColors.fill == SettingsStyle.muted, "progress dot is neutral grey")
         check(progressColors.stroke != SettingsStyle.ok && progressColors.fill != SettingsStyle.ok, "progress never uses the green result colour")
         check(CaptureCardMarkColors.colors(progress: false, success: true).stroke == SettingsStyle.ok, "success mark stays green")
-        check(CaptureCardMarkColors.colors(progress: false, success: false).stroke == SettingsStyle.danger, "failure mark stays red")
+        check(CaptureCardMarkColors.colors(progress: false, success: false).stroke == SettingsStyle.rgb(0x757575), "failure mark uses #757575")
         check(CaptureCardMarkColors.colors(progress: false, success: true).fill == nil, "result mark is not filled after a progress dot")
         print("CaptureAnimation: \(count) pure assertions passed; no UI created.")
     }
