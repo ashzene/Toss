@@ -35,6 +35,10 @@ Until at least one iPhone or iPad is paired, opening Toss from the Dock or click
 
 Needs an Apple silicon Mac with macOS 14+, and an iPhone or iPad with iOS or iPadOS 17+ (17.4+ for USB).
 
+## Design guidelines
+
+Open the [interactive version tree](docs/drawings/Guidelines%20Worktree.pdf) to browse the original commits and their document versions. Download the PDF for zooming and clickable links.
+
 ## License
 
 [MIT](LICENSE)
