@@ -1,6 +1,6 @@
 # Toss 界面规范手册
 
-**适用范围**　Toss for iPhone+iPad 的 macOS 设置窗口，以及设置引导中的主操作按钮。配色和控件样式以 Toss 2.0.1（Build 214）为准，实测表保留原窗口的测量基线。尺寸单位为 macOS 点（pt）。[构建版本][build] · [设置窗口][settings]
+**适用范围**　Toss for iPhone+iPad 的 macOS 设置窗口、菜单栏弹窗，以及设置引导中的主操作按钮。配色和控件样式参考 Toss 2.0.1（Build 216，源码提交 `07bf422`），实测表保留原窗口的测量基线。尺寸单位为 macOS 点（pt）。[设置窗口][settings]
 
 ## 配色 · Paper & Ink
 
@@ -8,22 +8,28 @@
 
 | 用途 | 浅色 Light | 深色 Dark |
 | --- | --- | --- |
-| 窗口底色 `background` | `#FAF9F6` | `#060606` |
+| 设置窗口与菜单栏弹窗底色 `background` | `#FAF9F6` | `#060606` |
 | 主文字、按钮文字、键帽符号 `ink` | `#060606` | `#FAF9F6` |
 | 胶囊按钮底色 | `#FAF9F6` | `#191919` |
-| 键帽底色 | `#FAF9F6` | `#1E1E1C` |
+| 主设置快捷键键帽底色 | `#FAF9F6` | `#191919` |
 | 胶囊按钮和键帽描边 | `#D8D3C8`，1 pt | — |
 | 说明文字、状态文字、快捷键加号、文字按钮 `secondaryText` | `#757575` | `#757575` |
 | 设置窗口、菜单栏弹窗、设置引导分隔线 `divider` | `#DCDAD2` | `#242424` |
 | 设置引导步骤条 | 已到达 `#060606`，其余 `#DCDAD2` | 每一段 `#242424` |
-| 文字按钮下划线 `line` | `#DCDAD2` | `#2A2926` |
+| 文字按钮下划线 `line` | `#DCDAD2` | `#242424` |
 | 下拉菜单默认 / 按下底色 | `#EDECEA` / `#E2E1DF` | macOS 原生 |
 | 下拉菜单文字和箭头 | `#242424`（macOS 系统文字色采样） | macOS 原生 |
 | 暂停、等待等中性状态圆点 `muted` | `#65645F` | `#A3A19A` |
-| 已连接、已配对等状态 `ok` | `#2E9E5B` | `#3CC273` |
-| 连接中、未连接等状态 `accent` | `#D9622B` | `#F07A43` |
+| 已连接、已配对等状态 `ok` | `#2E9E5B` | `#2E9E5B` |
+| 连接中、未连接等状态 `accent` | `#DD652D` | `#DD652D` |
 
 窗口统一使用实色背景，透明标题栏与内容连成一面。状态圆点配合文字，文字应说清楚当前状态。页首状态有 ` · ` 分隔符时，前半段使用主文字色。配色表使用 sRGB 色值。[配色与窗口样式][palette] · [状态更新][status] · [菜单栏分隔线][popover-rule] · [引导分隔线和步骤条][guide-rule]
+
+主设置的深色快捷键键帽与胶囊按钮共用 `#191919`。设置引导的深色键帽使用默认色 `#1E1E1C`。[键帽默认色][guide-keycaps]
+
+菜单栏弹窗的标题、说明、状态点和分隔线沿用上表。弹窗里的 `Check connection` 和 `Settings` 用胶囊按钮配色，`Export Logs` 和 `Diagnostics` 用文字按钮及下划线配色。[弹窗背景][popover-surface] · [弹窗控件][popover-controls]
+
+本机以数码测色计的 sRGB 模式复核了 Build 216 设置窗口与菜单栏弹窗的浅色和深色外观。深色下拉菜单的静止底色在本机量到 `#191919`，该控件由 macOS 原生绘制。
 
 Toss 品牌强调色为 `#770707`。规范图用它标示重点尺寸。
 
@@ -66,7 +72,7 @@ Toss 品牌强调色为 `#770707`。规范图用它标示重点尺寸。
 | 胶囊按钮 `SettingsPill` | 主操作用 32 pt 规格，常规操作多用 27 pt 规格。两种尺寸使用同一套配色。浅色使用纸白底和 1 pt 描边。深色使用 `#191919`，阴影为 26% 黑色、向下偏移 2 pt、模糊半径 3 pt。 |
 | 文字按钮 | `Quit Toss`、`Uninstall Toss…` 和引导页的 `Back` 使用下划线文字。 |
 | 开关 `SettingsSwitch` | 用于持续生效的布尔设置。点击和拖拽由系统 `Toggle` 处理。登录项与通知开关保留对应的辅助功能名称。 |
-| 键帽 `SettingsKeycap` | `28 × 26 pt`，绘制圆角为 `6 pt`。两枚键帽和 `+` 之间各留 `7 pt`。浅色沿用胶囊描边，深色沿用胶囊阴影。键帽提供按压反馈，实际快捷键由左右修饰键触发。 |
+| 键帽 `SettingsKeycap` | `28 × 26 pt`，绘制圆角为 `6 pt`。两枚键帽和 `+` 之间各留 `7 pt`。浅色沿用胶囊描边，主设置的深色键帽沿用胶囊底色和阴影。键帽提供按压反馈，实际快捷键由左右修饰键触发。 |
 | 下拉菜单 `NSPopUpButton` | 外观提供跟随系统、浅色和深色。语言默认跟随系统，各语言用自身名称显示。选择生效的语言后，Toss 重新打开并回到设置窗口。 |
 | 状态 `SettingsStatus` | 圆点 `7 × 7 pt`，距文字 `8 pt`。右侧状态随配对、权限和连接状态更新，空状态折叠。 |
 
@@ -106,7 +112,7 @@ Build 214 沿用这两种尺寸。胶囊两端各为半圆，浅色描边外缘�
 
 ## 实测基准 · English / Light
 
-下表保留 Build 188 的实测基线。按可见字形、分隔线中心和控件轮廓测量，从实际窗口边缘起算。测量图中的窗口更新为 Build 214 浅色界面，沿用原图的标线与取值。[窗口测量图](drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt.png)
+下表保留 Build 188 的实测基线。按可见字形、分隔线中心和控件轮廓测量，从实际窗口边缘起算。测量图采用 Build 214 浅色窗口样式，状态点以 Build 215 配色为准，沿用原图的标线与取值。[窗口测量图](drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt.png)
 
 | 测量起止点 | Build 188 实测 |
 | --- | ---: |
@@ -127,9 +133,8 @@ Build 214 沿用这两种尺寸。胶囊两端各为半圆，浅色描边外缘�
 
 走查优先确认内容左右对齐、分隔线完整、长说明仍保留留白、控件状态可识别。用浅色和深色各复核一次，再检查英文与简中；切换语言或设备状态后，重新核对窗口高度和底部操作位置。
 
-[build]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/scripts/build-release.py#L25
 [settings]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/TossApp.swift#L624
-[palette]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/SettingsStyle.swift#L136
+[palette]: https://github.com/ashzene/Toss/blob/a62d1e4302036b65ba979f8615680cd186d3943a/Sources/SettingsStyle.swift#L136
 [status]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/TossApp.swift#L923
 [font]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/SettingsStyle.swift#L188
 [assets]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/scripts/build-release.py#L147
@@ -139,3 +144,6 @@ Build 214 沿用这两种尺寸。胶囊两端各为半圆，浅色描边外缘�
 [switch]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/SettingsStyle.swift#L456
 [popover-rule]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/MenuBarStatus.swift#L255
 [guide-rule]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/Onboarding.swift#L831
+[guide-keycaps]: https://github.com/ashzene/Toss/blob/a62d1e4302036b65ba979f8615680cd186d3943a/Sources/SettingsStyle.swift#L159
+[popover-surface]: https://github.com/ashzene/Toss/blob/a62d1e4302036b65ba979f8615680cd186d3943a/Sources/MenuBarStatus.swift#L158
+[popover-controls]: https://github.com/ashzene/Toss/blob/a62d1e4302036b65ba979f8615680cd186d3943a/Sources/MenuBarStatus.swift#L225
