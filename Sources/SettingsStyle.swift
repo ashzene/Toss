@@ -298,6 +298,7 @@ private final class TossAlertBackground: NSView {
 // Pill button from the website: ghost (secondary), filled (primary), or quiet (underlined text).
 final class SettingsPill: NSButton {
     enum Kind { case ghost, filled, quiet }
+    static let darkBezelInset: CGFloat = 0.5
 
     var kind: Kind = .ghost { didSet { needsDisplay = true } }
     private var compact = false
@@ -338,7 +339,7 @@ final class SettingsPill: NSButton {
         if kind != .quiet {
             let radius = (bounds.height - 1) / 2
             if effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
-                let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+                let rect = bounds.insetBy(dx: Self.darkBezelInset, dy: Self.darkBezelInset)
                 let pill = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
                 SettingsStyle.fillControl(pill, color: SettingsStyle.darkControlFill)
             } else {

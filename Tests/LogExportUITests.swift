@@ -17,6 +17,50 @@ struct LogExportUITests {
         var count = 0
         func check(_ value: Bool, _ message: String) { precondition(value, message); count += 1 }
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        func layoutAndCheckInsets(_ panel: TossStatusPanel) {
+            panel.view.frame.size = panel.preferredContentSize
+            panel.view.layoutSubtreeIfNeeded()
+            guard let stack = panel.view.subviews.first(where: { $0 is NSStackView }) else {
+                preconditionFailure("Missing status panel content stack")
+            }
+            let bounds = panel.view.bounds
+            check(abs(stack.frame.minX - bounds.minX - 20) < 0.5, "left inset is 20 pt")
+            check(abs(bounds.maxX - stack.frame.maxX - 20) < 0.5, "right inset is 20 pt")
+
+            let views = descendants(stack)
+            let title = views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Toss" }!
+            let settings = views.compactMap { $0 as? SettingsPill }.first { $0.title == L("Settings", "设置") }!
+            let titleFrame = title.convert(title.bounds, to: panel.view)
+            let pillFrame = settings.convert(settings.bounds, to: panel.view)
+            let isDark = panel.view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let scale: CGFloat = 2
+            let pixelHeight = Int(bounds.height * scale)
+            let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * scale),
+                pixelsHigh: pixelHeight, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            bitmap.size = bounds.size
+            panel.view.cacheDisplay(in: bounds, to: bitmap)
+
+            let titleColumns = Int(titleFrame.minX * scale)..<Int(titleFrame.maxX * scale)
+            let titleRows = Int((bounds.maxY - titleFrame.maxY) * scale)..<Int((bounds.maxY - titleFrame.minY) * scale)
+            let firstInk = titleRows.first { row in
+                titleColumns.contains { column in
+                    let red = bitmap.colorAt(x: column, y: row)!.redComponent
+                    return isDark ? red > 0.5 : red < 0.5
+                }
+            }
+            check(abs(CGFloat(firstInk ?? -1) / scale - 26) <= 0.5, "26 pt to title ink: \(String(describing: firstInk))")
+
+            let pillColumn = Int(pillFrame.midX * scale)
+            let backgroundRed = bitmap.colorAt(x: pillColumn, y: pixelHeight - 8)!.redComponent
+            let lastBezel = stride(from: pixelHeight - 1, through: Int((bounds.maxY - pillFrame.midY) * scale), by: -1)
+                .first { row in
+                    let red = bitmap.colorAt(x: pillColumn, y: row)!.redComponent
+                    return isDark ? red > backgroundRed + 0.045 : red < backgroundRed - 0.045
+                }
+            let bottomGap = lastBezel.map { CGFloat(pixelHeight - 1 - $0) / scale } ?? -1
+            check(abs(bottomGap - 26) <= 0.5, "26 pt to button bezel: \(bottomGap)")
+        }
         func render(_ view: NSView, name: String) throws {
             guard let output, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
             view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -37,8 +81,7 @@ struct LogExportUITests {
                                                           ("iPhone", .init(state: .ready, reason: "ready", transport: "wifi"))]
                     }
                     panel.update(presentation)
-                    panel.view.frame.size = panel.preferredContentSize
-                    panel.view.layoutSubtreeIfNeeded()
+                    layoutAndCheckInsets(panel)
                     let buttons = descendants(panel.view).compactMap { $0 as? SettingsPill }
                     let export = buttons.first { $0.title == L("Export Logs", "导出日志") }!
                     let diagnostics = buttons.first { $0.title == L("Diagnostics", "诊断信息") }!
@@ -75,8 +118,7 @@ struct LogExportUITests {
                     var presentation = TossStatusPresentation(connection: .init(state: .ready, reason: "ready", transport: "usb"),
                         phase: .idle, paired: true, enabled: true, summary: L("Ready", "已就绪"), lastCaptureResult: receipt)
                     receiptPanel.update(presentation)
-                    receiptPanel.view.frame.size = receiptPanel.preferredContentSize
-                    receiptPanel.view.layoutSubtreeIfNeeded()
+                    layoutAndCheckInsets(receiptPanel)
                     let fields = descendants(receiptPanel.view).compactMap { $0 as? NSTextField }
                     let summary = fields.first { $0.accessibilityIdentifier() == "Toss.lastCapture.summary" }!
                     let detail = fields.first { $0.accessibilityIdentifier() == "Toss.lastCapture.detail" }

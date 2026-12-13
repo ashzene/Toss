@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import QuartzCore
 
 // The option stroke and a solid up arrow, with no keycap or frame, centred in
@@ -201,6 +202,10 @@ private final class TossStatusRoot: NSView {
 // the last screenshot, and pill buttons. Colour appears only in status dots.
 @MainActor
 final class TossStatusPanel: NSViewController {
+    private static let horizontalInset: CGFloat = 20
+    private static let visibleVerticalInset: CGFloat = 26
+    private var topInset: CGFloat = 0
+
     static var width: CGFloat {
         _ = SettingsStyle.fontsRegistered
         let titles = [L("Check connection", "检查连接"), L("Settings", "设置"),
@@ -209,9 +214,9 @@ final class TossStatusPanel: NSViewController {
             SettingsPill(title, kind: index < 2 ? .ghost : .quiet, target: nil, action: nil).intrinsicContentSize.width
         }
         let controlsWidth: CGFloat = controls.reduce(0, +)
-        // 20 pt margins on both sides and four 8 pt gaps; the spacer may shrink to zero.
+        // Include both side insets and four 8 pt gaps. The spacer may shrink to zero.
         // The smallest of the usual steps that fits, so English grows only as much as it must.
-        let needed = controlsWidth + 2 * 20 + 4 * 8
+        let needed = controlsWidth + 2 * horizontalInset + 4 * 8
         return [340, 360, 380, 400, 420].first { $0 >= needed } ?? ceil(needed)
     }
     var onClose: (() -> Void)?
@@ -235,21 +240,33 @@ final class TossStatusPanel: NSViewController {
 
     override func loadView() {
         _ = SettingsStyle.fontsRegistered
-        let root = TossStatusRoot(frame: NSRect(x: 0, y: 0, width: Self.width, height: 200))
+        let width = Self.width
+        let root = TossStatusRoot(frame: NSRect(x: 0, y: 0, width: width, height: 200))
         root.wantsLayer = true
         root.layer?.cornerRadius = 12
         root.layer?.masksToBounds = true
         view = root
-        let inner = Self.width - 40
+        let inner = width - 2 * Self.horizontalInset
+        let name = NSTextField(labelWithString: "Toss")
+        let titleFont = SettingsStyle.serif(22)
+        name.font = titleFont
+        name.textColor = SettingsStyle.ink
+        let titleLine = CTLineCreateWithAttributedString(
+            NSAttributedString(string: name.stringValue, attributes: [.font: titleFont]))
+        let titleInkTop = CTLineGetBoundsWithOptions(titleLine, .useGlyphPathBounds).maxY
+        // The label's alignment rect includes blank space above its visible lettering.
+        let titleBlankSpace = (name.firstBaselineOffsetFromTop - titleInkTop).rounded()
+        topInset = Self.visibleVerticalInset - titleBlankSpace
+
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 0
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
-            stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 18)
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Self.horizontalInset),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Self.horizontalInset),
+            stack.topAnchor.constraint(equalTo: view.topAnchor, constant: topInset)
         ])
         func hairline() -> NSView {
             let line = NSBox()
@@ -271,9 +288,6 @@ final class TossStatusPanel: NSViewController {
             stack.setCustomSpacing(gap, after: child)
         }
 
-        let name = NSTextField(labelWithString: "Toss")
-        name.font = SettingsStyle.serif(22)
-        name.textColor = SettingsStyle.ink
         place(name, gap: 8)
         place(summary, gap: 8)
         note.font = SettingsStyle.sans(12.5)
@@ -322,7 +336,7 @@ final class TossStatusPanel: NSViewController {
         buttons.widthAnchor.constraint(equalToConstant: inner).isActive = true
         place(buttons, gap: 0)
     }
-    func update(_ value: TossStatusPresentation) {
+    func update(_ value: TossStatusPresentation, appearance: NSAppearance? = nil) {
         loadViewIfNeeded()
         let connection = value.connection
         // Two devices: each line below carries its own route, so the summary has none.
@@ -376,7 +390,9 @@ final class TossStatusPanel: NSViewController {
         recheck.isEnabled = value.canRecheck
         settings.kind = value.paired ? .ghost : .filled
         view.layoutSubtreeIfNeeded()
-        preferredContentSize = NSSize(width: Self.width, height: stack.fittingSize.height + 18 + 16)
+        let isDark = (appearance ?? view.effectiveAppearance).bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let bottomInset = Self.visibleVerticalInset - (isDark ? SettingsPill.darkBezelInset : 0)
+        preferredContentSize = NSSize(width: Self.width, height: stack.fittingSize.height + topInset + bottomInset)
     }
     @objc private func recheckClicked() { onRecheck?() }
     @objc private func settingsClicked() { onSettings?() }
@@ -453,6 +469,7 @@ final class TossStatusController: NSObject, NSPopoverDelegate {
         // Resolve the popover explicitly so Follow System agrees with Settings.
         popover.appearance = appearance ?? NSApp.effectiveAppearance
         fallbackWindow?.appearance = appearance
+        if isShown { refreshPanel() }
     }
 
     func setExportingLogs(_ exporting: Bool) { panel.exportingLogs = exporting }
@@ -489,7 +506,7 @@ final class TossStatusController: NSObject, NSPopoverDelegate {
         if isShown { refreshPanel() }
     }
     private func refreshPanel() {
-        panel.update(value)
+        panel.update(value, appearance: popover.appearance)
         if fallbackWindow?.isVisible == true, let window = fallbackWindow {
             let top = window.frame.maxY
             window.setContentSize(panel.preferredContentSize)
