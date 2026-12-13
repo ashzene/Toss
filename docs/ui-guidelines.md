@@ -1,55 +1,72 @@
 # Toss 界面规范手册
 
-**适用范围**　Toss for iPhone+iPad 的 macOS 设置窗口、菜单栏弹窗，以及设置引导中的主操作按钮。配色和控件样式参考 Toss 2.0.1（Build 216，源码提交 `07bf422`），实测表保留原窗口的测量基线。尺寸单位为 macOS 点（pt）。[设置窗口][settings]
+**适用范围**　Toss for iPhone+iPad 的 macOS 设置窗口、菜单栏弹窗和设置引导。字体、颜色与控件样式以 Toss 2.0.1（Build 222，源码提交 `5060da1`）为准。实测表保留原窗口的测量基线，尺寸单位为 macOS 点（pt）。[字体要求图][requirements] · [颜色要求图][color-requirements] · [设置窗口][settings]
 
 ## 配色 · Paper & Ink
 
-**Paper White**　配色表和配图统一使用 `#FAF9F6`。
+颜色必须按用途使用下表的 sRGB 色值。配色表和配图使用 Paper White `#FAF9F6`。
 
 | 用途 | 浅色 Light | 深色 Dark |
 | --- | --- | --- |
-| 设置窗口与菜单栏弹窗底色 `background` | `#FAF9F6` | `#060606` |
-| 主文字、按钮文字、键帽符号 `ink` | `#060606` | `#FAF9F6` |
-| 胶囊按钮底色 | `#FAF9F6` | `#191919` |
-| 主设置快捷键键帽底色 | `#FAF9F6` | `#191919` |
+| 设置窗口、菜单栏弹窗、设置引导底色 `background` | `#FAF9F6` | `#060606` |
+| 大标题、分组标题、设置项名称 `ink` | `#060606` | `#FAF9F6` |
+| 胶囊按钮文字、键帽符号、引导检查状态主文字 | `#060606` | `#FAF9F6` |
+| 辅助说明、一般状态文字、下划线按钮文字 `secondaryText` | `#757575` | `#757575` |
+| 分隔线与文字按钮下划线 `divider` | `#DCDAD2` | `#242424` |
+| 胶囊按钮和键帽底色 | `#FAF9F6` | `#191919` |
 | 胶囊按钮和键帽描边 | `#D8D3C8`，1 pt | — |
-| 说明文字、状态文字、快捷键加号、文字按钮 `secondaryText` | `#757575` | `#757575` |
-| 设置窗口、菜单栏弹窗、设置引导分隔线 `divider` | `#DCDAD2` | `#242424` |
-| 设置引导步骤条 | 已到达 `#060606`，其余 `#DCDAD2` | 每一段 `#242424` |
-| 文字按钮下划线 `line` | `#DCDAD2` | `#242424` |
 | 下拉菜单默认 / 按下底色 | `#EDECEA` / `#E2E1DF` | macOS 原生 |
 | 下拉菜单文字和箭头 | `#242424`（macOS 系统文字色采样） | macOS 原生 |
-| 暂停、等待等中性状态圆点 `muted` | `#65645F` | `#A3A19A` |
-| 已连接、已配对等状态 `ok` | `#2E9E5B` | `#2E9E5B` |
-| 连接中、未连接等状态 `accent` | `#DD652D` | `#DD652D` |
+| 暂停、等待的状态圆点 `muted` | `#65645F` | `#A3A19A` |
+| 已连接、已配对、已允许的状态圆点 `ok` | `#2E9E5B` | `#2E9E5B` |
+| 连接中、未连接的状态圆点 `accent` | `#DD652D` | `#DD652D` |
+| 设置引导步骤条 · 已完成 | `#060606` | `#FAF9F6` |
+| 设置引导步骤条 · 当前步骤 | `#060606` | `#242424` |
+| 设置引导步骤条 · 未到达 | `#DCDAD2` | `#242424` |
+| 活动进度条（轨道 / 填充） | `#DCDAD2` / `#060606` | `#262626` / `#FAF9F6` |
+| 菜单栏上传箭头（Codex / Claude） | `#0285FF` / `#DD652D` | `#0285FF` / `#DD652D` |
 
-窗口统一使用实色背景，透明标题栏与内容连成一面。状态圆点配合文字，文字应说清楚当前状态。页首状态有 ` · ` 分隔符时，前半段使用主文字色。配色表使用 sRGB 色值。[配色与窗口样式][palette] · [状态更新][status] · [菜单栏分隔线][popover-rule] · [引导分隔线和步骤条][guide-rule]
+窗口统一使用实色背景，透明标题栏与内容连成一面。状态圆点配合文字，文字应说清楚当前状态。页首状态有 ` · ` 分隔符时，前半段必须使用主文字色。[配色与窗口样式][palette] · [状态更新][status] · [菜单栏分隔线][popover-rule] · [引导分隔线和步骤条][guide-rule]
 
-主设置的深色快捷键键帽与胶囊按钮共用 `#191919`。设置引导的深色键帽使用默认色 `#1E1E1C`。[键帽默认色][guide-keycaps]
+设置窗口和设置引导的深色键帽必须与胶囊按钮共用 `#191919`。设置窗口的快捷键加号使用 `#757575`，引导里的加号使用 `muted`。[键帽样式][guide-keycaps] · [引导快捷键][guide-shortcuts]
 
-菜单栏弹窗的标题、说明、状态点和分隔线沿用上表。弹窗里的 `Check connection` 和 `Settings` 用胶囊按钮配色，`Export Logs` 和 `Diagnostics` 用文字按钮及下划线配色。[弹窗背景][popover-surface] · [弹窗控件][popover-controls]
+菜单栏弹窗的标题、说明、状态点和分隔线沿用上表。弹窗里的 `Check connection` 和 `Settings` 用胶囊按钮配色，`Export Logs` 和 `Diagnostics` 用文字按钮及下划线配色。[弹窗背景][popover-surface] · [弹窗控件][popover-controls] · [上传箭头][upload-arrow]
 
-本机以数码测色计的 sRGB 模式复核了 Build 216 设置窗口与菜单栏弹窗的浅色和深色外观。深色下拉菜单的静止底色在本机量到 `#191919`，该控件由 macOS 原生绘制。
+Build 216 的数码测色计记录保留作外观参照。深色下拉菜单的静止底色在本机量到 `#191919`，该控件由 macOS 原生绘制。[下拉菜单样式][picker]
 
 Toss 品牌强调色为 `#770707`。规范图用它标示重点尺寸。
 
 ## 字体与层级
 
-| 位置 | 字体 | 字号 |
-| --- | --- | ---: |
-| `Toss` 标题 | Source Serif 4 SemiBold | 34 pt |
-| `Shortcuts`、`Setup` 分组标题 | Source Serif 4 SemiBold | 18 pt |
-| 设置项名称 | Hanken Grotesk Regular | 14.5 pt |
-| 页首状态、行内状态 | Hanken Grotesk，页首状态有分隔符时前半用 Medium | 14 / 13.5 pt |
-| 设置项说明 | Hanken Grotesk Regular | 12.5 pt |
-| 常规 / 紧凑胶囊按钮 | Hanken Grotesk Medium | 13 / 12.5 pt |
-| 下拉菜单 / 下划线文字按钮 | Hanken Grotesk Regular | 13 pt |
+大标题与分组标题必须使用 Source Serif 4 SemiBold（英文）和宋体 SC 粗体（简中，`STSongti-SC-Bold`）。字号按使用位置确定。
 
-简中衬线字形优先用宋体 SC 粗体（`STSongti-SC-Bold`），正文优先用冬青黑体（Hiragino Sans GB）。拉丁字体随应用打包，缺失时使用对应的 macOS 系统字体。键帽符号使用系统字体。[字体注册与回退][font] · [字体资源打包][assets]
+| 标题 | 字号 |
+| --- | ---: |
+| 设置窗口主标题 `Toss` | 34 pt |
+| 设置分组标题 `Shortcuts`、`Setup` | 18 pt |
+| 菜单栏弹窗标题 | 22 pt |
+| 设置引导步骤标题 | 26 pt |
+
+正文与控件文字必须使用 Hanken Grotesk（英文）和冬青黑体（简中，Hiragino Sans GB）。简中常规及中等字重使用 W3。键帽符号必须使用 macOS 系统字体。
+
+| 位置 | 字号 | 英文字重 |
+| --- | ---: | --- |
+| 设置项名称 | 14.5 pt | Regular |
+| 设置项和菜单栏说明 | 12.5 pt | Regular |
+| 设置窗口页首状态 | 14 pt | Regular |
+| 设置行内状态、菜单栏弹窗页首状态 | 13.5 pt | Regular |
+| 菜单栏截图行标题 / 任务状态 | 13.5 / 13 pt | Regular |
+| 引导步骤计数 / 列表编号 | 12 / 13 pt | Regular |
+| 引导主说明 / 细节 / 检查状态 | 14 / 12.5 / 13.5 pt | Regular |
+| 常规 / 紧凑胶囊按钮 | 13 / 12.5 pt | Medium |
+| 下拉菜单、下划线文字按钮 | 13 pt | Regular |
+| 键帽符号 | 13 pt | 系统 Medium |
+
+页首状态有 ` · ` 分隔符时，前半段的英文使用 Medium。拉丁字体随应用打包，缺失时使用对应的 macOS 系统字体。[字体注册与回退][font] · [字体资源打包][assets] · [弹窗字体][popover-type] · [引导字体][guide-type]
 
 ## 布局与分组
 
-- **内容列。** 窗口宽 `640 pt`。左右各留 `36 pt`，内容列宽 `568 pt`。页首、分组标题、行标题、分隔线和底部操作沿同一内容列对齐。行标题在左，状态和控件分布在右侧，行内垂直居中。
+- **内容列。** 内容列左右各留 `36 pt`。页首、分组标题、行标题、分隔线和底部操作沿同一内容列对齐。行标题在左，状态和控件分布在右侧，行内垂直居中。
 - **垂直间距。** 顶部到内容栈是 `44 pt`，内容栈到窗口底部是 `36.75 pt`。页首到第一组标题 `30 pt`，两组之间 `28 pt`，分组标题到首条分隔线 `8 pt`。最后一条分隔线到页脚按钮行 `30 pt`，按钮行到卸载项 `18 pt`。
 - **设置行。** 首尾和行间使用 `1 pt` 分隔线。每行上下内边距各 `12 pt`，行高至少 `52 pt`。说明在主标题下方，间隔 `4 pt`，换行时增加 `3 pt` 行间距。空说明折叠，较长说明可撑高所在行。窗口随内容调整高度，顶部保持在原位。
 - **页首。** 左侧为 `Toss` 和一行状态，间隔 `8 pt`。右侧为快捷键总开关操作 `Turn On` / `Turn Off`（打开 / 关闭），与状态所在的下方对齐。
@@ -58,6 +75,10 @@ Toss 品牌强调色为 `#770707`。规范图用它标示重点尺寸。
 - **页脚。** 左侧依次为设置引导、诊断信息和更多，右侧为退出 Toss。卸载入口单独位于下一行左侧。连接检查、取消截图、刷新权限、忘记设备归入「更多」。
 
 [布局与分组实现][settings] · [窗口高度调整][fit]
+
+### 菜单栏弹窗内边距
+
+从弹窗主体边缘量到内容框，上下各 `17 pt`，左右各 `20 pt`。
 
 ### 示意图比例
 
@@ -72,7 +93,7 @@ Toss 品牌强调色为 `#770707`。规范图用它标示重点尺寸。
 | 胶囊按钮 `SettingsPill` | 主操作用 32 pt 规格，常规操作多用 27 pt 规格。两种尺寸使用同一套配色。浅色使用纸白底和 1 pt 描边。深色使用 `#191919`，阴影为 26% 黑色、向下偏移 2 pt、模糊半径 3 pt。 |
 | 文字按钮 | `Quit Toss`、`Uninstall Toss…` 和引导页的 `Back` 使用下划线文字。 |
 | 开关 `SettingsSwitch` | 用于持续生效的布尔设置。点击和拖拽由系统 `Toggle` 处理。登录项与通知开关保留对应的辅助功能名称。 |
-| 键帽 `SettingsKeycap` | `28 × 26 pt`，绘制圆角为 `6 pt`。两枚键帽和 `+` 之间各留 `7 pt`。浅色沿用胶囊描边，主设置的深色键帽沿用胶囊底色和阴影。键帽提供按压反馈，实际快捷键由左右修饰键触发。 |
+| 键帽 `SettingsKeycap` | `28 × 26 pt`，绘制圆角为 `6 pt`。两枚键帽和 `+` 之间各留 `7 pt`。浅色沿用胶囊描边，深色沿用胶囊底色和阴影。键帽提供按压反馈，实际快捷键由左右修饰键触发。 |
 | 下拉菜单 `NSPopUpButton` | 外观提供跟随系统、浅色和深色。语言默认跟随系统，各语言用自身名称显示。选择生效的语言后，Toss 重新打开并回到设置窗口。 |
 | 状态 `SettingsStatus` | 圆点 `7 × 7 pt`，距文字 `8 pt`。右侧状态随配对、权限和连接状态更新，空状态折叠。 |
 
@@ -133,17 +154,24 @@ Build 214 沿用这两种尺寸。胶囊两端各为半圆，浅色描边外缘�
 
 走查优先确认内容左右对齐、分隔线完整、长说明仍保留留白、控件状态可识别。用浅色和深色各复核一次，再检查英文与简中；切换语言或设备状态后，重新核对窗口高度和底部操作位置。
 
-[settings]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/TossApp.swift#L624
-[palette]: https://github.com/ashzene/Toss/blob/a62d1e4302036b65ba979f8615680cd186d3943a/Sources/SettingsStyle.swift#L136
-[status]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/TossApp.swift#L923
-[font]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/SettingsStyle.swift#L188
-[assets]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/scripts/build-release.py#L147
+[requirements]: drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt%20-%20Switch%20Details.pdf#page=6
+[color-requirements]: drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt%20-%20Switch%20Details.pdf#page=7
+[settings]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/TossApp.swift#L648
+[palette]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/SettingsStyle.swift#L136
+[status]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/SettingsStyle.swift#L664
+[font]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/SettingsStyle.swift#L188
+[assets]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/scripts/build-release.py#L147
 [fit]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/TossApp.swift#L1054
 [controls]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/SettingsStyle.swift#L301
 [appearance]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/TossApp.swift#L826
 [switch]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/SettingsStyle.swift#L456
-[popover-rule]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/MenuBarStatus.swift#L255
-[guide-rule]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/Onboarding.swift#L831
-[guide-keycaps]: https://github.com/ashzene/Toss/blob/a62d1e4302036b65ba979f8615680cd186d3943a/Sources/SettingsStyle.swift#L159
-[popover-surface]: https://github.com/ashzene/Toss/blob/a62d1e4302036b65ba979f8615680cd186d3943a/Sources/MenuBarStatus.swift#L158
-[popover-controls]: https://github.com/ashzene/Toss/blob/a62d1e4302036b65ba979f8615680cd186d3943a/Sources/MenuBarStatus.swift#L225
+[picker]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/SettingsStyle.swift#L363
+[popover-rule]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/MenuBarStatus.swift#L254
+[guide-rule]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/Onboarding.swift#L832
+[guide-keycaps]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/SettingsStyle.swift#L603-L646
+[guide-shortcuts]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/Onboarding.swift#L733
+[popover-surface]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/MenuBarStatus.swift#L157
+[popover-controls]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/MenuBarStatus.swift#L232
+[popover-type]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/MenuBarStatus.swift#L274
+[guide-type]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/Onboarding.swift#L694
+[upload-arrow]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/MenuBarStatus.swift#L130
