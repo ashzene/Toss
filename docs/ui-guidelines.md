@@ -78,7 +78,7 @@ Toss 品牌强调色为 `#770707`。规范图用它标示重点尺寸。
 
 ### 菜单栏弹窗内边距
 
-从弹窗主体边缘量到内容框，上下各 `17 pt`，左右各 `20 pt`。
+从弹窗主体的平直边缘起量，不计顶部箭头和外部阴影。顶边到 `Toss` 标题字形顶部、底边到胶囊按钮下缘各 `26 pt`。左右两边到分隔线的同侧端点各 `20 pt`。[Build 226 弹窗布局][popover-insets] · [边距测量方法][popover-measurement]
 
 ### 示意图比例
 
@@ -167,6 +167,8 @@ Build 214 沿用这两种尺寸。胶囊两端各为半圆，浅色描边外缘�
 [switch]: https://github.com/ashzene/Toss/blob/37231b17cc41171876d979f3928f0d2c0cf51b47/Sources/SettingsStyle.swift#L456
 [picker]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/SettingsStyle.swift#L363
 [popover-rule]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/MenuBarStatus.swift#L254
+[popover-insets]: https://github.com/ashzene/Toss/blob/6d0766a26c927360ad50ccbd52959708577d10ed/Sources/MenuBarStatus.swift#L204-L270
+[popover-measurement]: https://github.com/ashzene/Toss/blob/6d0766a26c927360ad50ccbd52959708577d10ed/Tests/LogExportUITests.swift#L20-L62
 [guide-rule]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/Onboarding.swift#L832
 [guide-keycaps]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/SettingsStyle.swift#L603-L646
 [guide-shortcuts]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/Onboarding.swift#L733
