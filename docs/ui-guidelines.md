@@ -150,8 +150,8 @@ Build 214 沿用这两种尺寸。胶囊两端各为半圆，浅色描边外缘�
 
 走查优先确认内容左右对齐、分隔线完整、长说明仍保留留白、控件状态可识别。用浅色和深色各复核一次，再检查英文与简中；切换语言或设备状态后，重新核对窗口高度和底部操作位置。
 
-[requirements]: drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt%20-%20Switch%20Details.pdf#page=4
-[color-requirements]: drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt%20-%20Switch%20Details.pdf#page=5
+[requirements]: drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt%20-%20Switch%20Details.pdf#page=6
+[color-requirements]: drawings/Toss%20Settings%20Measurements%20-%2067.75%20pt%20-%20Switch%20Details.pdf#page=7
 [settings]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/TossApp.swift#L648
 [palette]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/SettingsStyle.swift#L136
 [status]: https://github.com/ashzene/Toss/blob/5060da155dd116273e14a94e7dfdcd6c7368046f/Sources/SettingsStyle.swift#L664
